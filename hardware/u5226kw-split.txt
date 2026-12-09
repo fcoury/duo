@@ -1,0 +1,4 @@
+DELL U5226KW | Thunderbolt | left half 3072 x 2560 @ 120 Hz
+DP 1 assigned to USB-C 3 using the Dell's joystick.
+Before Show both Macs: 60=1919 E9=0000 E8=6733 E7=2140
+After Show both Macs:  60=1919 E9=0024 E8=672F E7=2140

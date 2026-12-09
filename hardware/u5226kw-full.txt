@@ -1,0 +1,11 @@
+DELL U5226KW | EDID 10ac:439e | Thunderbolt via Sabrent | 6144 x 2560 @ 120 Hz
+Read-only Get VCP replies (hex)
+6e 88 02 00 60 00 00 0e 19 19 da
+6e 88 02 00 e9 00 00 ff 00 00 a2
+6e 88 02 00 e8 00 ff ff 67 33 08
+6e 88 02 00 e7 00 01 01 01 40 12
+Capabilities excerpt (hex)
+60( 19 0F 13 11 12)
+E7(00 01 02 03 FE FF)
+E8
+E9(00 01 02 21 22 24 29 2A 2D 2E 2F 31 32 33 34 35 36 41 42 51)
