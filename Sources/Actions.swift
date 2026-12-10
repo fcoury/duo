@@ -9,14 +9,23 @@ struct Pair: Equatable {
     }
 }
 
-enum Action: Int, CaseIterable {
+enum Action: Hashable, CaseIterable {
     case split, left, right, toggle
+    case input(Port)
+    static let allCases: [Action] = [.split, .left, .right, .toggle] + Port.allCases.map(Action.input)
+
+    var fixedInput: Port? {
+        if case .input(let port) = self { return port }
+        return nil
+    }
+
     func title(_ pair: Pair) -> String {
         switch self {
         case .split: return "Show both Macs"
         case .left: return "Full screen · " + pair.left.name
         case .right: return "Full screen · " + pair.right.name
         case .toggle: return "Switch keyboard & mouse"
+        case .input(let port): return "Full screen · " + port.name
         }
     }
 }
@@ -78,26 +87,34 @@ extension Action {
     // Compute one step at a time. Keep both pictures alive through a swap.
     func next(_ s: State, _ pair: Pair) throws -> Command? {
         guard pair.left != pair.right else { throw Problem("Choose two different inputs.") }
-        guard let main = s.main, let other = pair.other(main),
-              let local = s.arrival, pair.other(local) != nil else {
-            throw Problem("Select both connected inputs in Setup, including the Dell’s current input.")
+        guard let main = s.main, let local = s.arrival else {
+            throw Problem("The Dell reported an unknown input. Check the cable and refresh.")
         }
         guard s.layout == 0 || s.layout == 0x24 else {
             throw Problem("Use the Dell menu to exit other PIP/PBP layouts first.")
         }
+        guard fixedInput != nil || pair.other(local) != nil else {
+            throw Problem("Select this Mac’s input in Setup.")
+        }
         switch self {
         case .split:
+            guard let other = pair.other(main) else {
+                if s.layout == 0 { return .input(pair.left) }
+                throw Problem("Select the current input in Setup before changing the split.")
+            }
             if s.layout == 0 { return .layout(true) }
             if s.sub != other { return .secondary((s.panes & ~31) | other.rawValue) }
             return main == pair.left ? nil : .swap
-        case .left, .right:
-            let target = self == .left ? pair.left : pair.right
+        case .left, .right, .input:
+            let target = fixedInput ?? (self == .left ? pair.left : pair.right)
             if s.layout == 0 { return main == target ? nil : .input(target) }
             if main == target { return .layout(false) }
             if s.sub == target { return .swap }
+            // Leave PBP before selecting a third host to preserve the pane sources.
+            if fixedInput != nil { return .layout(false) }
             throw Problem("Show both configured Macs before expanding the second picture.")
         case .toggle:
-            guard s.layout == 0x24, s.sub == other else {
+            guard let other = pair.other(main), s.layout == 0x24, s.sub == other else {
                 throw Problem("Show both configured Macs before switching USB.")
             }
             return .usb

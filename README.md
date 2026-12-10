@@ -15,8 +15,30 @@ Dell Duo is a menu bar controller for a Dell U5226KW and two Apple silicon Macs 
 | 2 | Left Mac full screen |
 | 3 | Right Mac full screen |
 | K | Switch the Dell USB hub between Macs while both pictures are up |
+| T | Thunderbolt full screen, independent of pane order |
+| D | DisplayPort 1 full screen, independent of pane order |
 
 Shortcuts trigger on release. If macOS reports a registration conflict, use the menu. In full screen, the Dell’s USB assignments determine where the keyboard and mouse go. Bluetooth paired directly to a Mac stays there. Devices such as drives and Ethernet can move with the hub.
+
+### Customize input shortcuts
+
+Open **Controls & setup… → Input shortcuts…**. Click the shortcut beside a port to replace it or **Record…** to assign a new one. Press a key combination with Control, Option or Command, or a function key. **Esc** cancels recording and **×** clears a shortcut. The four split, side and USB shortcuts above stay fixed.
+
+Assignments are saved separately on each Mac. Thunderbolt, DisplayPort 1 and 2, and HDMI 1 and 2 are always listed, even when unplugged. Assign a shortcut only when you know the input has a signal. Switching to an empty port can blank the screen. The menu bar’s **Full screen by input** submenu lists the assigned ports. Selecting an input leaves your preferred split order unchanged.
+
+## Dismissing the controls
+
+The window hides after a successful live screen action or a sent USB switch. You can also press **Esc** or switch to another app. Previews, practice actions and refreshes leave the result visible. Failed actions show the error. An open setup or confirmation sheet stays in place when you switch apps.
+
+The Dock icon appears while the controls are open, including when minimized. Click it to bring the window back. Closing or dismissing the controls removes the running Dock icon. The menu bar icon, enabled shortcuts and desktop memory keep running. Choose **Controls & setup…** to reopen the window. Hiding the controls does not cancel a switch in progress.
+
+## Open at login
+
+Keep the installed app in `~/Applications/Dell Duo.app`. Select **Open at login on this Mac** in the controls window on each Mac where you want Dell Duo to start. Clear it to stop automatic launch on that Mac. The checkbox reads the macOS [login item](https://developer.apple.com/documentation/servicemanagement/smappservice/mainapp) and refreshes when you return from System Settings. If approval is pending, choose **Login Items…**.
+
+At login the app starts in the menu bar, with your existing settings for shortcuts and desktop memory. It sends no video or USB switch command. Select **Controls & setup…** from the menu to show the window. A normal manual launch also opens the window.
+
+For remote setup, the installed executable accepts `--login-item on`, `--login-item off` or `--login-item status`. To test a quiet launch without logging out, quit Dell Duo and run `open -g "$HOME/Applications/Dell Duo.app" --args --background`.
 
 ## Remember this Mac’s desktop
 
@@ -37,6 +59,8 @@ Use Apple’s Command Line Tools or Xcode. No packages need downloading.
 ./build.sh
 open "build/Dell Duo.app"
 ```
+
+Run `./build.sh test-panel` in a signed-in macOS desktop session to exercise window dismissal. It opens a temporary controls window with a simulated monitor and no DDC driver.
 
 For a guided dry run, quit Dell Duo, then run the following. This session uses simulated displays, USB and global shortcuts. It cannot send monitor commands or change saved settings. Quit and reopen normally to use the actual monitor.
 

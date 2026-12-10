@@ -1,4 +1,22 @@
 import Foundation
+import Carbon
+
+func testLoginLaunch() {
+    func event(_ id: AEEventID) -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor(eventClass: kCoreEventClass, eventID: id, targetDescriptor: nil,
+                               returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    }
+    let open = event(kAEOpenApplication)
+    assert(!LoginItem.isLoginLaunch(nil))
+    assert(!LoginItem.isLoginLaunch(open))
+    let login = NSAppleEventDescriptor(enumCode: keyAELaunchedAsLogInItem)
+    open.setParam(login, forKeyword: keyAEPropData)
+    assert(LoginItem.isLoginLaunch(open))
+    let reopen = event(kAEReopenApplication)
+    reopen.setParam(login, forKeyword: keyAEPropData)
+    assert(!LoginItem.isLoginLaunch(reopen))
+    print("PASS · quiet login launch, normal manual launch and reopen")
+}
 
 final class Fake: DisplayLink {
     var state = State(input:0x1919, layout:0, panes:0x6733, usb:0x0140)
@@ -34,6 +52,8 @@ func rejects(_ action: () throws -> Outcome) {
 
 @main struct Tests {
     static func main() throws {
+        testLoginLaunch()
+        try testInputShortcuts()
         try testDesktop()
         let fixture = try String(contentsOfFile:"hardware/u5226kw-full.txt", encoding:.utf8)
         let packets = fixture.components(separatedBy:"\n").filter { $0.hasPrefix("6e ") }
@@ -104,6 +124,7 @@ func rejects(_ action: () throws -> Outcome) {
                             case .right: assert(s.layout == 0 && s.main == right)
                             case .split: assert(s.layout == 0x24 && s.main == left && s.sub == right)
                             case .toggle: assert(result.sent == [.usb] && s == before)
+                            case .input(let target): assert(s.layout == 0 && s.main == target)
                             }
                             if action != .toggle {
                                 let again = try d.run(action,true,p)

@@ -2,12 +2,7 @@ import AppKit
 import SwiftUI
 import Carbon.HIToolbox
 import ApplicationServices
-
-extension Action {
-    var key: String { ["1","2","3","K"][rawValue] }
-    var shortcut: String { "⌃⌥⌘" + key }
-    var code: UInt32 { UInt32([kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_K][rawValue]) }
-}
+import ServiceManagement
 
 final class Controls: ObservableObject {
     let practice = CommandLine.arguments.contains("--practice") ? Practice() : nil
@@ -28,8 +23,81 @@ final class Controls: ObservableObject {
     @Published var message = ""
     @Published var failed = false
     @Published var shortcutError = ""
+    @Published var registered = Set<Action>()
+    @Published var editingShortcuts = false
+    @Published private(set) var shortcuts = Shortcuts.read(.standard)
+    @Published private(set) var recording: Port?
+    @Published var recordingError = ""
+    private var keyMonitor: Any?
+
+    private func endRecording() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        recording = nil
+    }
+
+    func stopRecording() {
+        guard recording != nil else { return }
+        endRecording()
+        onModeChanged?()
+    }
+
+    func record(_ port: Port) {
+        endRecording()
+        recordingError = ""
+        recording = port
+        onModeChanged?() // Pause global bindings so an existing chord can be recorded safely.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.recording == port else { return event }
+            if event.keyCode == kVK_Escape {
+                self.stopRecording()
+            } else if !event.isARepeat {
+                do { self.assign(try Shortcut.record(event), to: port) }
+                catch { self.recordingError = error.localizedDescription }
+            }
+            return nil
+        }
+    }
+
+    func assign(_ shortcut: Shortcut?, to port: Port) {
+        let previous = shortcuts
+        endRecording()
+        recordingError = ""
+        do {
+            try shortcuts.assign(shortcut, to: port)
+            onModeChanged?()
+            if live, let shortcut, !registered.contains(.input(port)) {
+                throw Problem(shortcut.label + " is unavailable. Choose another shortcut.")
+            }
+            if practice == nil { try shortcuts.save(defaults) }
+        } catch {
+            shortcuts = previous
+            onModeChanged?()
+            recordingError = error.localizedDescription
+        }
+    }
+    @Published private(set) var loginStatus: SMAppService.Status = .notRegistered
+    @Published private(set) var loginError = ""
+
+    func refreshLoginStatus() {
+        guard practice == nil else { return }
+        let current = LoginItem.status
+        if current != loginStatus { loginError = "" }
+        loginStatus = current
+    }
+
+    func changeLoginItem(_ enabled: Bool) {
+        guard practice == nil else { return }
+        loginError = ""
+        do { try LoginItem.set(enabled: enabled) }
+        catch { loginError = error.localizedDescription }
+        loginStatus = LoginItem.status
+    }
     var onModeChanged: (() -> Void)?
     var onFailure: (() -> Void)?
+    var onLiveSuccess: (() -> Void)?
+    // Reopening the controls while a switch settles should keep them open.
+    var presentation = 0
     var pair: Pair { Pair(left: left, right: right) }
     var history = [String]()
     private let queue = DispatchQueue(label: "local.dell-duo.control", qos: .userInitiated)
@@ -97,7 +165,7 @@ final class Controls: ObservableObject {
     func run(_ action: Action? = nil) {
         guard !busy else { return }
         if action != nil && ProcessInfo.processInfo.systemUptime - lastSwitch < 2 { return }
-        let pair = self.pair, live = self.live
+        let pair = self.pair, live = self.live, presentation = self.presentation
         busy = true
         message = ""
         failed = false
@@ -122,7 +190,12 @@ final class Controls: ObservableObject {
                     self.state = outcome.state
                     if let practice = self.practice {
                         self.message = "Simulated USB owner · " + practice.owner.name
-                    } else { self.message = outcome.note }
+                    } else {
+                        self.message = outcome.note
+                        if live, action != nil, presentation == self.presentation {
+                            self.onLiveSuccess?()
+                        }
+                    }
                 case .failure(let error):
                     self.failed = true
                     self.message = error.localizedDescription
@@ -155,8 +228,8 @@ struct Panel: View {
                 Image(systemName: symbol).foregroundStyle(.tint)
                 Text(title).fontWeight(.medium)
                 Spacer(minLength: 5)
-                if c.live && c.shortcutError.isEmpty {
-                    Text(a.shortcut).font(.caption).foregroundStyle(.secondary)
+                if c.registered.contains(a), let shortcut = c.shortcuts[a] {
+                    Text(shortcut.label).font(.caption).foregroundStyle(.secondary)
                 }
             }.padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 36)
         }.buttonStyle(.bordered).help(a.title(c.pair))
@@ -251,6 +324,21 @@ struct Panel: View {
             if c.practice == nil {
                 Divider()
                 memoryControls
+                HStack {
+                    Toggle("Open at login on this Mac",
+                           isOn: Binding(get: { c.loginStatus == .enabled }, set: c.changeLoginItem))
+                        .toggleStyle(.checkbox)
+                        .help("Start Dell Duo in the menu bar when you sign in. The other Mac has its own setting.")
+                    Spacer()
+                    Button("Input shortcuts…") { c.editingShortcuts = true }
+                }.controlSize(.small)
+                if c.loginStatus == .requiresApproval || !c.loginError.isEmpty {
+                    HStack {
+                        Text(c.loginStatus == .requiresApproval ? "Approve Dell Duo in Login Items." : c.loginError)
+                            .font(.caption)
+                        Button("Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                    }.controlSize(.small)
+                }
             }
             HStack {
                 Button("Setup & recovery") { c.help = true }
@@ -263,6 +351,9 @@ struct Panel: View {
         }
         .padding(22).frame(width:460).fixedSize(horizontal: false, vertical: true)
         .disabled(c.busy)
+        .sheet(isPresented: $c.editingShortcuts, onDismiss: c.stopRecording) {
+            InputShortcuts(c: c)
+        }
         .alert("Enable live controls?", isPresented: $c.confirm) {
             Button("Enable") { c.live = true }
             Button("Cancel", role:.cancel) {}
@@ -285,33 +376,149 @@ struct Panel: View {
     }
 }
 
-final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
+struct InputShortcuts: View {
+    @ObservedObject var c: Controls
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Input shortcuts").font(.title2.bold())
+            Text("Select an input full screen, regardless of which side it’s on. Changes apply only to this Mac.")
+                .foregroundStyle(.secondary)
+            Divider()
+            ForEach(Port.allCases, id: \.self) { port in
+                let key = c.shortcuts[.input(port)]
+                let recording = c.recording == port
+                HStack {
+                    Text(port.name)
+                    Spacer()
+                    Button {
+                        if recording { c.stopRecording() }
+                        else { c.record(port) }
+                    } label: {
+                        Text(recording ? "Press keys…" : key?.label ?? "Record…")
+                            .frame(width: 104)
+                    }
+                    .accessibilityLabel("Shortcut for " + port.name)
+                    .accessibilityValue(key?.label ?? "Unassigned")
+                    Button { c.assign(nil, to: port) } label: {
+                        Image(systemName: "xmark.circle")
+                    }.buttonStyle(.borderless).disabled(key == nil)
+                        .help("Clear shortcut").accessibilityLabel("Clear " + port.name + " shortcut")
+                }
+            }
+            Divider()
+            if c.recording != nil {
+                Text("Press a shortcut or Esc to cancel. Global shortcuts are paused.")
+            } else if !c.live {
+                Text("Turn on Live controls to use these shortcuts.")
+            } else {
+                Text("Assign connected inputs only. A port without a signal may show a blank screen.")
+                    .foregroundStyle(.secondary)
+            }
+            if !c.recordingError.isEmpty || !c.shortcutError.isEmpty {
+                Text(c.recordingError.isEmpty ? c.shortcutError : c.recordingError).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Done") { c.stopRecording(); c.editingShortcuts = false }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 390).fixedSize(horizontal: false, vertical: true)
+            .onAppear { c.recordingError = "" }
+    }
+}
+
+final class ControlsWindow: NSWindow {
+    // SwiftUI controls can consume Escape without forwarding cancelOperation.
+    // Handle it only in the controls window, never in a sheet or other app.
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, event.keyCode == kVK_Escape,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+           attachedSheet == nil {
+            close()
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+
+final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
     let controls = Controls()
     let item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-    private var window: NSWindow!
-    private var keys = [EventHotKeyRef]()
+    private var window: ControlsWindow?
+    private var minimizing = false
+
+    private func makeWindow() -> ControlsWindow {
+        // The menu bar and shortcuts need no window at login. Keep layout
+        // independent of the status text as it changes during a switch.
+        let content = ScrollView { Panel(c: controls) }
+        let hosting = NSHostingController(rootView: content)
+        hosting.sizingOptions = []
+        let window = ControlsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable],
+                                    backing: .buffered, defer: false)
+        window.contentViewController = hosting
+        window.title = "Dell Duo"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        let height: CGFloat = controls.practice == nil ? 704 : 570
+        let available = (NSScreen.main?.visibleFrame.height ?? 800) - 48
+        window.setContentSize(NSSize(width: 476, height: min(height, available)))
+        window.center()
+        return window
+    }
+    private var keys = [UInt32: (ref: EventHotKeyRef, action: Action)]()
+    private var nextKeyID: UInt32 = 0
     private var handler: EventHandlerRef?
     private static let signature: OSType = 0x44554f31
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let quiet = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
+            || CommandLine.arguments.contains("--background")
         item.button?.image = NSImage(systemSymbolName:"rectangle.split.2x1", accessibilityDescription:"Dell Duo")
         item.button?.toolTip = "Dell Duo"
         let menu = NSMenu()
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
-        let hosting = NSHostingController(rootView:Panel(c:controls))
-        hosting.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
-        window = NSWindow(contentViewController:hosting)
-        window.styleMask = [.titled, .closable, .miniaturizable]
-        window.title = "Dell Duo"
-        window.isReleasedWhenClosed = false
-        window.center()
         controls.onFailure = { [weak self] in self?.present() }
+        controls.onLiveSuccess = { [weak self] in self?.dismissControls() }
         controls.onModeChanged = { [weak self] in self?.registerKeys() }
         registerKeys()
+        if CommandLine.arguments.contains("--report-shortcuts") {
+            for action in Action.allCases where controls.registered.contains(action) {
+                print(controls.shortcuts[action]!.label, action.title(controls.pair))
+            }
+            if !controls.shortcutError.isEmpty { print(controls.shortcutError) }
+            fflush(stdout)
+        }
         controls.trackDesktop()
-        showPanel()
+        if !quiet { showPanel() }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { controls.refreshLoginStatus() }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        controls.stopRecording()
+        dismissControls()
+    }
+
+    func windowWillMiniaturize(_ notification: Notification) { minimizing = true }
+    func windowDidMiniaturize(_ notification: Notification) { minimizing = false }
+
+    private func dismissControls() {
+        guard let window, window.isVisible, !minimizing, !window.isMiniaturized, window.attachedSheet == nil,
+              !controls.help, !controls.confirm, !controls.editingShortcuts else { return }
+        window.close()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        minimizing = false
+        // Wait until AppKit finishes closing. If the window reopened in the
+        // meantime, it still needs its Dock icon.
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.window, !window.isVisible, !window.isMiniaturized else { return }
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -319,12 +526,17 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
     func present() {
+        controls.presentation += 1
+        controls.refreshLoginStatus()
+        if window == nil { window = makeWindow() }
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
         NSApp.activate(ignoringOtherApps:true)
-        window.makeKeyAndOrderFront(nil)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        window?.makeKeyAndOrderFront(nil)
     }
     @objc func showPanel() { present(); controls.run() }
     @objc func choose(_ sender: NSMenuItem) {
-        guard let action = Action(rawValue:sender.tag) else { return }
+        guard let action = sender.representedObject as? Action else { return }
         if !controls.live { present() }
         controls.run(action)
     }
@@ -334,12 +546,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let header = controls.busy ? "Dell Duo · Working…" : "Dell Duo · " + (controls.practice != nil ? "Practice" : controls.live ? "Live" : "Preview only")
         menu.addItem(withTitle:header, action:nil, keyEquivalent:"").isEnabled = false
         menu.addItem(.separator())
+        let inputs = NSMenu()
+        inputs.autoenablesItems = false
         for a in Action.allCases {
-            let label = a.title(controls.pair) + (keys.isEmpty ? "" : "    " + a.shortcut)
-            let choice = menu.addItem(withTitle:label, action:#selector(choose(_:)), keyEquivalent:"")
+            guard let shortcut = controls.shortcuts[a] else { continue }
+            let suffix = controls.registered.contains(a) ? "    " + shortcut.label : ""
+            let label = (a.fixedInput?.name ?? a.title(controls.pair)) + suffix
+            let parent = a.fixedInput == nil ? menu : inputs
+            let choice = parent.addItem(withTitle:label, action:#selector(choose(_:)), keyEquivalent:"")
             choice.target = self
-            choice.tag = a.rawValue
-            choice.isEnabled = !controls.busy
+            choice.representedObject = a
+            choice.isEnabled = !controls.busy && !controls.editingShortcuts
+        }
+        if !inputs.items.isEmpty {
+            menu.addItem(withTitle:"Full screen by input", action:nil, keyEquivalent:"").submenu = inputs
         }
         menu.addItem(.separator())
         menu.addItem(withTitle:"Controls & setup…",action:#selector(showPanel),keyEquivalent:"").target = self
@@ -347,25 +567,28 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func clearKeys() {
-        keys.forEach { _ = UnregisterEventHotKey($0) }
+        keys.values.forEach { _ = UnregisterEventHotKey($0.ref) }
         keys.removeAll()
+        controls.registered.removeAll()
     }
 
     func registerKeys() {
         clearKeys()
         controls.shortcutError = ""
-        guard controls.live else { return }
+        guard controls.live, controls.recording == nil else { return }
         if handler == nil {
             var type = EventTypeSpec(eventClass:OSType(kEventClassKeyboard), eventKind:UInt32(kEventHotKeyReleased))
             let result = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
                 var hot = EventHotKeyID()
                 guard let context, GetEventParameter(event, EventParamName(kEventParamDirectObject),
                     EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &hot) == noErr,
-                    hot.signature == Desktop.signature, let action = Action(rawValue:Int(hot.id)) else {
+                    hot.signature == Desktop.signature else {
                     return OSStatus(eventNotHandledErr)
                 }
                 let app = Unmanaged<Desktop>.fromOpaque(context).takeUnretainedValue()
-                if app.controls.live { app.controls.run(action) }
+                if app.controls.live, !app.controls.editingShortcuts, let binding = app.keys[hot.id] {
+                    app.controls.run(binding.action)
+                }
                 return noErr
             }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
             guard result == noErr else {
@@ -373,28 +596,44 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return
             }
         }
+        var conflicts = [String]()
         for a in Action.allCases {
+            guard let shortcut = controls.shortcuts[a] else { continue }
+            // A release queued before rebinding must never trigger a new action.
+            nextKeyID &+= 1
             var key: EventHotKeyRef?
-            let result = RegisterEventHotKey(a.code, UInt32(controlKey | optionKey | cmdKey),
-                EventHotKeyID(signature:Self.signature,id:UInt32(a.rawValue)), GetApplicationEventTarget(),
+            let result = RegisterEventHotKey(shortcut.code, shortcut.modifiers,
+                EventHotKeyID(signature:Self.signature,id:nextKeyID), GetApplicationEventTarget(),
                 UInt32(kEventHotKeyExclusive), &key)
             guard result == noErr, let key else {
-                clearKeys()
-                controls.shortcutError = a.shortcut + " is unavailable. Shortcuts are off. Use the menu bar."
-                return
+                conflicts.append(shortcut.label)
+                continue
             }
-            keys.append(key)
+            keys[nextKeyID] = (key, a)
+            controls.registered.insert(a)
+        }
+        if !conflicts.isEmpty {
+            controls.shortcutError = "Unavailable shortcuts · " + conflicts.joined(separator: ", ")
         }
     }
 }
 
+#if !PANEL_TESTS
 @main struct DellDuo {
     static func main() {
         let args = CommandLine.arguments.dropFirst()
+        if args.first == "--login-item" {
+            do {
+                guard args.count == 2 else { throw Problem("Use --login-item on, off or status.") }
+                try LoginItem.configure(args.last!)
+            } catch { fputs(error.localizedDescription + "\n", stderr); exit(1) }
+            return
+        }
         if args.first == "--desktop" {
             do {
                 let g = try MacScreens.read().geometry
                 print(g.kind.label)
+                print("Window access for this process:", MacWindows.available ? "on" : "off")
                 if let note = UserDefaults.standard.string(forKey: "lastDesktopStatus") {
                     print("Last app status:", note)
                 }
@@ -418,8 +657,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let state = try Monitor().snapshot()
                 print(state.report)
                 if args.first == "--preview" {
-                    let pair = Controls().pair
-                    for a in Action.allCases {
+                    let controls = Controls()
+                    let pair = controls.pair
+                    for a in Action.allCases where controls.shortcuts[a] != nil {
                         do {
                             let steps = try a.preview(state, pair)
                             print(a.title(pair), steps.isEmpty ? "Already selected." : steps.map(\.description).joined(separator:", "))
@@ -436,3 +676,4 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate {
         withExtendedLifetime(desktop) { app.run() }
     }
 }
+#endif

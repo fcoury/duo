@@ -25,6 +25,7 @@ enum MacWindows {
         for item in list {
             guard item[kCGWindowLayer as String] as? Int == 0,
                   let pid = item[kCGWindowOwnerPID as String] as? Int32,
+                  pid != getpid(), // Dell Duo becomes a regular app while its controls are open.
                   let number = item[kCGWindowNumber as String] as? UInt32,
                   let bounds = item[kCGWindowBounds as String] as? [String: Any],
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
