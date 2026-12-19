@@ -102,6 +102,60 @@ final class Controls: ObservableObject {
     var history = [String]()
     private let queue = DispatchQueue(label: "local.dell-duo.control", qos: .userInitiated)
     private let desktop = DesktopMemory()
+    private let watcher = DisplayWatcher()
+    @Published private(set) var disconnected = false
+    @Published private(set) var connectionStatus = ""
+    @Published private(set) var connectionError = false
+    @Published var disconnectWhenHidden: Bool {
+        didSet {
+            guard practice == nil else { return }
+            defaults.set(disconnectWhenHidden, forKey: "disconnectWhenHidden")
+            watchDisplay()
+        }
+    }
+
+    func watchDisplay() {
+        guard practice == nil else { return }
+        let enabled = disconnectWhenHidden
+        queue.async { [self] in
+            watcher.report = { [weak self] note, error in
+                guard let self else { return }
+                let disconnected = self.watcher.disconnected
+                DispatchQueue.main.async {
+                    guard self.connectionStatus != note || self.connectionError != error ||
+                          self.disconnected != disconnected else { return }
+                    self.connectionStatus = note
+                    self.connectionError = error
+                    self.disconnected = disconnected
+                    if CommandLine.arguments.contains("--report-connection") {
+                        print("Connection · disconnected=\(disconnected) · error=\(error) · \(note)")
+                        fflush(stdout)
+                    }
+                }
+            }
+            watcher.setEnabled(enabled, on: queue)
+        }
+    }
+
+    func reconnectDell() {
+        guard !busy, practice == nil, disconnected else { return }
+        busy = true
+        queue.async {
+            self.watcher.reconnect()
+            DispatchQueue.main.async {
+                self.busy = false
+                if self.connectionError { self.onFailure?() }
+            }
+        }
+    }
+
+    func shutdown(_ completion: @escaping () -> Void) {
+        queue.async {
+            self.watcher.shutdown()
+            DispatchQueue.main.async { completion() }
+        }
+    }
+
     @Published var desktopStatus = ""
     @Published var windowsEnabled = false
     @Published var remember = UserDefaults.standard.object(forKey: "remember") as? Bool ?? true {
@@ -145,6 +199,7 @@ final class Controls: ObservableObject {
         left = Port(rawValue: UInt16(clamping: defaults.integer(forKey: "left"))) ?? .thunderbolt
         right = Port(rawValue: UInt16(clamping: defaults.integer(forKey: "right"))) ?? .dp1
         live = defaults.bool(forKey: "live")
+        disconnectWhenHidden = practice == nil ? defaults.bool(forKey: "disconnectWhenHidden") : false
         if practice != nil { left = .thunderbolt; right = .dp1; live = true }
     }
 
@@ -246,6 +301,23 @@ struct Panel: View {
         .background(port == c.left ? Color(red:0.12,green:0.29,blue:0.51) : Color(red:0.17,green:0.41,blue:0.40))
     }
 
+    var connectionControls: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Toggle("Disconnect Dell when this Mac is hidden", isOn: $c.disconnectWhenHidden)
+                    .toggleStyle(.checkbox)
+                    .help("Remove the Dell from this Mac’s desktop when another input takes over. Reconnect automatically when this Mac is visible again.")
+                Spacer()
+                Button("Reconnect Dell") { c.reconnectDell() }
+                    .disabled(!c.disconnected)
+                    .help("Restore this Mac’s desktop connection without switching the Dell’s video input.")
+            }
+            if !c.connectionStatus.isEmpty && (c.disconnectWhenHidden || c.disconnected || c.connectionError) {
+                Text(c.connectionStatus).font(.caption).foregroundStyle(c.connectionError ? Color.red : Color.secondary)
+            }
+        }.controlSize(.small)
+    }
+
     var memoryControls: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -253,12 +325,12 @@ struct Panel: View {
                     .toggleStyle(.checkbox)
                     .help("Restore after a video change from either Mac, even when monitor controls are in preview.")
                 Spacer()
-                Button("Save") { c.desktopAction(restore: false) }.disabled(!c.remember)
+                Button("Save") { c.desktopAction(restore: false) }.disabled(!c.remember || c.disconnected)
                     .help("Replace the layout for the current displays and mode.")
-                Button("Restore") { c.desktopAction(restore: true) }.disabled(!c.remember)
+                Button("Restore") { c.desktopAction(restore: true) }.disabled(!c.remember || c.disconnected)
                     .help("Apply the saved local layout for this mode.")
             }
-            if c.remember {
+            if c.remember && !c.disconnected {
                 Text(c.desktopStatus).font(.caption).foregroundStyle(.secondary)
                 if !c.windowsEnabled {
                     HStack {
@@ -323,6 +395,7 @@ struct Panel: View {
             if !c.shortcutError.isEmpty { Text(c.shortcutError).foregroundStyle(.red) }
             if c.practice == nil {
                 Divider()
+                connectionControls
                 memoryControls
                 HStack {
                     Toggle("Open at login on this Mac",
@@ -368,6 +441,8 @@ struct Panel: View {
                 Text("3. Choose the same left and right inputs on both Macs. Enable live controls on each. Changing either input returns this Mac to preview.")
                 Text("Remember this Mac’s desktop").font(.headline)
                 Text("Arrange each mode once. Dell Duo remembers it automatically while running, even in monitor preview. Save replaces the current profile. Allow Accessibility on each Mac to move open windows.")
+                Text("Reconnect Dell").font(.headline)
+                Text("Automatic disconnection applies only to this Mac, even in preview. Use Reconnect Dell in the menu bar to keep the Dell connected until this Mac is visible again.")
                 Text("If you lose control").font(.headline)
                 Text("Use a laptop trackpad. On the Dell joystick, turn PIP/PBP off and select Thunderbolt. In split mode, use USB Switch to move the hub back.")
                 Button("Done") { c.help = false }.keyboardShortcut(.defaultAction)
@@ -460,7 +535,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         window.title = "Dell Duo"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        let height: CGFloat = controls.practice == nil ? 704 : 570
+        let height: CGFloat = controls.practice == nil ? 760 : 570
         let available = (NSScreen.main?.visibleFrame.height ?? 800) - 48
         window.setContentSize(NSSize(width: 476, height: min(height, available)))
         window.center()
@@ -492,7 +567,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             fflush(stdout)
         }
         controls.trackDesktop()
+        controls.watchDisplay()
         if !quiet { showPanel() }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard controls.disconnectWhenHidden || controls.disconnected else { return .terminateNow }
+        // Screen reads on the control queue may need the main thread.
+        controls.shutdown { sender.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
     }
 
     func applicationDidBecomeActive(_ notification: Notification) { controls.refreshLoginStatus() }
@@ -535,6 +618,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
         window?.makeKeyAndOrderFront(nil)
     }
     @objc func showPanel() { present(); controls.run() }
+    @objc func reconnectDell() { controls.reconnectDell() }
     @objc func choose(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? Action else { return }
         if !controls.live { present() }
@@ -562,6 +646,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
             menu.addItem(withTitle:"Full screen by input", action:nil, keyEquivalent:"").submenu = inputs
         }
         menu.addItem(.separator())
+        if controls.practice == nil {
+            let reconnect = menu.addItem(withTitle:"Reconnect Dell", action:#selector(reconnectDell), keyEquivalent:"")
+            reconnect.target = self
+            reconnect.isEnabled = controls.disconnected && !controls.busy
+        }
         menu.addItem(withTitle:"Controls & setup…",action:#selector(showPanel),keyEquivalent:"").target = self
         menu.addItem(withTitle:"Quit Dell Duo",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"").target = NSApp
     }

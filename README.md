@@ -26,6 +26,15 @@ Open **Controls & setup… → Input shortcuts…**. Click the shortcut beside a
 
 Assignments are saved separately on each Mac. Thunderbolt, DisplayPort 1 and 2, and HDMI 1 and 2 are always listed, even when unplugged. Assign a shortcut only when you know the input has a signal. Switching to an empty port can blank the screen. The menu bar’s **Full screen by input** submenu lists the assigned ports. Selecting an input leaves your preferred split order unchanged.
 
+## Keep windows off a hidden input
+
+Open **Controls & setup…** on the Mac whose desktop you want to change. Check **Disconnect Dell when this Mac is hidden**. It starts off on each Mac. For example, enable it on the DP 1 Mac to keep windows and the pointer on its laptop screen while Thunderbolt is full screen.
+
+- Dell Duo checks the monitor every two seconds. After two matching readings show another input full screen, it removes the Dell from this Mac’s desktop. Returning to this input or split mode reconnects the screen automatically. Allow a few seconds for the picture to settle.
+- Keep another physical display awake and turn off mirroring. Dell Duo needs an open laptop screen or a recognized external backup display. It uses private macOS display controls, which can change with macOS updates. No additional app or Accessibility grant is needed for connection changes.
+- Choose **Reconnect Dell** in the menu bar or the controls window to undo a disconnection. This works without a monitor reply and leaves the selected input alone. The Dell stays connected until this Mac is visible again. To see its picture immediately, also select its input or **Show both Macs**.
+- Clearing the checkbox or quitting Dell Duo restores the display it disconnected. A prolonged loss of monitor replies also triggers recovery. The setting works independently of **Live controls** and desktop memory, including in monitor preview. Practice mode never touches displays.
+
 ## Dismissing the controls
 
 The window hides after a successful live screen action or a sent USB switch. You can also press **Esc** or switch to another app. Previews, practice actions and refreshes leave the result visible. Failed actions show the error. An open setup or confirmation sheet stays in place when you switch apps.
@@ -47,7 +56,7 @@ Leave **Remember this Mac’s desktop** on and keep Dell Duo running on both Mac
 - **Screens.** Saves logical and pixel resolution, refresh rate, primary display and relative positions. Uses [Quartz Display Services](https://developer.apple.com/documentation/coregraphics/quartz-display-services) to apply available modes and origins in one session transaction. Waits for a stable matching configuration before moving windows. Mirroring, rotation changes and unavailable modes can prevent restoration.
 - **Windows.** Choose **Allow windows…**, then enable Dell Duo under **Privacy & Security → Accessibility** on each Mac. The [macOS accessibility API](https://developer.apple.com/documentation/applicationservices/1460434-axuielementsetattributevalue) allows moving and resizing windows. Ad-hoc rebuilds may require granting access again. Without it, the app still remembers the screens.
 - **Limits.** Restoration targets visible standard windows of the same running app instance, using a private macOS window-number lookup. It skips minimized, hidden and native full-screen windows and other Spaces. It does not reopen windows, reorder Spaces or restore focus. Some apps restrict resizing.
-- **Timing.** Before the first live video command, the initiating Mac captures the outgoing layout. The other Mac uses its latest stable sample, normally up to two seconds old. Both watch the Dell’s available display timings without polling DDC. Allow a few seconds for each transition. A USB-only action does not trigger desktop restoration.
+- **Timing.** Before the first live video command, the initiating Mac captures the outgoing layout. The other Mac uses its latest stable sample, normally up to two seconds old. Desktop memory watches the Dell’s available display timings. Only the optional disconnect feature polls DDC in the background. Allow a few seconds for each transition. A USB-only action does not trigger desktop restoration.
 - **Recovery.** If a saved mode or window move cannot be confirmed, read the status and use **Restore** to retry or **Save** to accept the new desktop. Uncheck desktop memory to stop automatic capture and restoration. The local file is `~/Library/Application Support/Dell Duo/desktops.plist`. It holds display geometry and window numbers, process identifiers, launch times and frames. It stores no titles or contents.
 
 ## Build and test
@@ -85,6 +94,8 @@ These commands read the monitor or local desktop without applying changes.
 - The diagram shows the last register read. It cannot prove a live signal or tell whether a particular device reconnected. Actions always start with fresh reads. Avoid issuing commands from both Macs at once.
 
 ## Evidence and limitations
+
+The [disconnect test](hardware/Disconnect-test.md) covers input detection with the Dell offline in macOS and a direct Thunderbolt-to-DP 1 full-screen switch on the two Macs.
 
 The real monitor answered all four reads through the Sabrent. The simulated tests cover both host positions and 20 ordered input pairs. Both video links answered reads in the two-Mac test. Two full → split → full cycles verified both desktop profiles. See the [test record](hardware/Desktop-test.md). This test did not send a USB switch. Losing the control link when the other Mac takes over can leave the result unconfirmed. Manual recovery is in the wiring guide.
 

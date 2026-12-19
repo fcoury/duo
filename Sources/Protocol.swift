@@ -38,10 +38,23 @@ enum Packet {
     }
 }
 
-struct State: Equatable {
-    var input, layout, panes, usb: UInt16
+// The two registers needed to tell if another Mac has the whole panel.
+// The USB mapping and saved secondary input don't affect this decision.
+struct VideoRoute: Equatable {
+    let input, layout: UInt16
     var main: Port? { Port(rawValue: input & 0xff) }
     var arrival: Port? { Port(rawValue: input >> 8) }
+
+    var hidden: Bool {
+        layout == 0 && main != nil && arrival != nil && main != arrival
+    }
+}
+
+struct State: Equatable {
+    var input, layout, panes, usb: UInt16
+    var route: VideoRoute { VideoRoute(input: input, layout: layout) }
+    var main: Port? { route.main }
+    var arrival: Port? { route.arrival }
     var sub: Port? { Port(rawValue: panes & 31) }
     var summary: String {
         let primary = main?.name ?? "Unknown"

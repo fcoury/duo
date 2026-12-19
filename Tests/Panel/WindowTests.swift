@@ -7,15 +7,41 @@ final class Monitor: DisplayLink {
     func send(_ command: Command) { Self.panel.send(command) }
 }
 
+// Simulate a hidden input with DDC unavailable. Manual recovery is local.
+final class DisplayWatcher {
+    var report: (String, Bool) -> Void = { _, _ in }
+    var disconnected = false
+
+    func setEnabled(_ enabled: Bool, on queue: DispatchQueue) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        disconnected = enabled
+        report(enabled ? "No reply" : "Off", enabled)
+    }
+
+    func reconnect() {
+        disconnected = false
+        report("Reconnected", false)
+    }
+
+    func shutdown() {
+        disconnected = false
+        report("Stopped", false)
+    }
+}
+
 @main struct WindowTests {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         UserDefaults.standard.setVolatileDomain(["left": 25, "right": 15, "remember": false, "live": false],
                                                 forName: UserDefaults.argumentDomain)
+        let key = "disconnectWhenHidden"
+        let previous = UserDefaults.standard.object(forKey: key)
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
         let desktop = Desktop()
         let controls = desktop.controls
-        assert(!controls.live && !controls.remember)
+        assert(!controls.live && !controls.remember && !controls.disconnectWhenHidden)
         app.finishLaunching()
         desktop.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
 
@@ -33,9 +59,34 @@ final class Monitor: DisplayLink {
             assert(app.activationPolicy() == expected, "Dock policy \(app.activationPolicy().rawValue) at line \(line)")
         }
 
+        func waitForConnection(_ status: String) {
+            let deadline = Date().addingTimeInterval(3)
+            while controls.connectionStatus != status && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            assert(controls.connectionStatus == status)
+        }
+
         settled()
         let window = app.windows.compactMap { $0 as? ControlsWindow }.first!
         assert(window.isVisible)
+        waitForConnection("Off")
+        let menu = desktop.item.menu!
+        desktop.menuNeedsUpdate(menu)
+        assert(!menu.item(withTitle: "Reconnect Dell")!.isEnabled)
+        controls.disconnectWhenHidden = true
+        waitForConnection("No reply")
+        assert(controls.disconnected && controls.connectionError && Controls().disconnectWhenHidden)
+        desktop.menuNeedsUpdate(menu)
+        let reconnect = menu.item(withTitle: "Reconnect Dell")!
+        assert(reconnect.isEnabled)
+        menu.performActionForItem(at: menu.index(of: reconnect))
+        settled()
+        waitForConnection("Reconnected")
+        assert(!controls.disconnected && !controls.connectionError && controls.disconnectWhenHidden)
+        controls.disconnectWhenHidden = false
+        waitForConnection("Off")
+        assert(!Controls().disconnectWhenHidden)
         controls.run(.split)
         settled()
         assert(!controls.failed && window.isVisible && Monitor.panel.value.layout == 0)
@@ -115,6 +166,12 @@ final class Monitor: DisplayLink {
         assert(!controls.failed && !window.isVisible && Monitor.panel.owner == .dp1)
         checkDock(.accessory)
         assert(desktop.item.menu != nil)
+        controls.disconnectWhenHidden = true
+        waitForConnection("No reply")
+        controls.shutdown {}
+        waitForConnection("Stopped")
+        assert(!controls.disconnected)
+        print("PASS · opt-in on this Mac, menu reconnect during a DDC error and shutdown")
         print("PASS · recording and clearing a physical input shortcut in the editor")
         print("PASS · live actions, preview, errors, setup, deactivation, cancel and reopen during a switch")
         print("PASS · Dock presence on open, minimize, reopen, close and automatic dismissal")

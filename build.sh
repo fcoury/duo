@@ -16,6 +16,7 @@ xcrun clang -arch arm64 -mmacosx-version-min=13 -Wall -Wextra -Werror -O2 -c Sou
 core=(-target arm64-apple-macos13 -module-cache-path "$CLANG_MODULE_CACHE_PATH" -import-objc-header Sources/Link.h
       Sources/Protocol.swift Sources/Monitor.swift Sources/Actions.swift Sources/Shortcuts.swift Sources/Layout.swift
       Sources/MacScreens.swift Sources/MacWindows.swift Sources/DesktopMemory.swift Sources/LoginItem.swift
+      Sources/DisplayWatcher.swift Sources/MacDisplayConnection.swift
       build/Link.o -framework IOKit)
 if [[ "${1:-}" == test ]]; then
     xcrun swiftc "${core[@]}" Tests/*.swift -o build/tests

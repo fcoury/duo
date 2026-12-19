@@ -43,9 +43,14 @@ final class Monitor: DisplayLink {
         throw Problem("No valid reply for " + reg.hex + ". Enable DDC/CI on the Dell and check the cable.")
     }
 
-    func snapshot() throws -> State {
+    func route() throws -> VideoRoute {
         try reconnect()
-        return try State(input: read(.input), layout: read(.layout), panes: read(.panes), usb: read(.usb))
+        return try VideoRoute(input: read(.input), layout: read(.layout))
+    }
+
+    func snapshot() throws -> State {
+        let video = try route()
+        return try State(input: video.input, layout: video.layout, panes: read(.panes), usb: read(.usb))
     }
 
     func send(_ command: Command) throws {
