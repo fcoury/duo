@@ -78,39 +78,70 @@ final class DisplayWatcher {
         settled()
         let window = app.windows.compactMap { $0 as? ControlsWindow }.first!
         assert(window.isVisible)
-        let feedback = DividerFeedback()
         let bounds = CGDisplayBounds(CGMainDisplayID())
         let edge = DividerEdge(side: .right, bounds: bounds, neighbors: [])
         let point = CGPoint(x: bounds.minX, y: bounds.midY)
+        var cursor = point
+        let feedback = DividerFeedback(cursorPosition: { cursor })
+        let primaryHeight = NSScreen.screens[0].frame.maxY
         let keyWindow = app.keyWindow
         feedback.recognize(edge: edge, point: point,
                            settings: FeedbackSettings(visual: .chevron, sound: .off, arrival: false), simulate: false)
         let cue = app.windows.first { $0.isVisible && $0.ignoresMouseEvents && $0.level == .popUpMenu }!
         assert(app.keyWindow === keyWindow && !cue.isKeyWindow && cue.styleMask.contains(.nonactivatingPanel))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.9))
+        cursor.y += 80
+        RunLoop.main.run(until: Date().addingTimeInterval(0.10))
+        assert(abs(cue.frame.midY - (primaryHeight - cursor.y)) < 1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         assert(!cue.isVisible && window.isVisible)
         let portal = FeedbackSettings(visual: .portal, sound: .off, arrival: true)
         func runFrames(_ seconds: Double) {
             RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         }
+        func checkAnchor(_ expected: CGPoint, line: UInt = #line) {
+            let view = cue.contentView as! PortalView
+            let screenPoint = cue.convertPoint(toScreen: view.convert(view.centerPoint, to: nil))
+            let actual = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
+            assert(cue.isVisible && abs(actual.x - expected.x) < 1 && abs(actual.y - expected.y) < 1,
+                   "Expected \(expected), got \(actual) at \(line)")
+        }
         feedback.charge(edge: edge, point: point, progress: 0.6)
+        cursor.y = 30
         runFrames(0.06)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             assert(cue.isVisible && cue.contentView is PortalView)
+            checkAnchor(cursor)
         }
         runFrames(0.2)
         assert(!cue.isVisible)
         feedback.recognize(edge: edge, point: point, settings: portal, simulate: false)
+        checkAnchor(cursor)
+        cursor = CGPoint(x: 12, y: bounds.maxY - 42)
         runFrames(0.06)
+        checkAnchor(CGPoint(x: bounds.minX, y: cursor.y))
         assert(cue.isVisible && app.keyWindow === keyWindow && cue.ignoresMouseEvents)
         let effect = cue.contentView as! PortalView
+        cursor = point
         feedback.depart()
+        cursor = CGPoint(x: bounds.midX, y: bounds.midY - 123)
         runFrames(0.1)
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
             guard case .depart = effect.phase else { fatalError("No departure") }
+            checkAnchor(point)
         }
         feedback.arrive(edge: edge, point: point, settings: portal)
-        runFrames(0.06)
+        checkAnchor(cursor)
+        for p in [CGPoint(x: bounds.maxX - 2, y: 1), CGPoint(x: 8, y: bounds.maxY - 2),
+                  CGPoint(x: 254.5, y: 200.25)] {
+            cursor = p
+            runFrames(0.06)
+            checkAnchor(p)
+        }
+        if let other = NSScreen.screens.dropFirst().first {
+            cursor = CGPoint(x: other.frame.midX, y: primaryHeight - other.frame.maxY)
+            runFrames(0.06)
+            checkAnchor(cursor)
+        }
         assert(cue.isVisible && !cue.isKeyWindow && app.keyWindow === keyWindow)
         runFrames(0.85)
         assert(!cue.isVisible)
@@ -118,11 +149,13 @@ final class DisplayWatcher {
                            settings: FeedbackSettings(visual: .off, sound: .off, arrival: false), simulate: true)
         assert(!cue.isVisible)
         feedback.preview(edge: edge, point: point, settings: portal)
+        cursor = CGPoint(x: 28, y: 80)
         runFrames(0.62)
-        assert(cue.isVisible)
+        checkAnchor(point)
         feedback.hide()
         runFrames(0.6)
         assert(!cue.isVisible)
+        print("PASS · live Y tracking, departure anchor and moving arrival ring across displays")
         print("PASS · portal cancels, releases, departs, arrives and previews without changing focus")
         print("PASS · transient gesture cue leaves focus and clicks alone")
         waitForConnection("Off")

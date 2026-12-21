@@ -77,7 +77,20 @@ final class DividerFeedback {
     private var settings = FeedbackSettings(.standard)
     private var recognitionTime = 0.0
     private var previewStart: TimeInterval?
+    private var fixedPreviewEdge = false
+    private let cursorPosition: () -> CGPoint?
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    init(cursorPosition: @escaping () -> CGPoint? = { CGEvent(source: nil)?.location }) {
+        self.cursorPosition = cursorPosition
+    }
+
+    // The divider stays on the Dell. Vertical motion can continue after the
+    // final horizontal HID sample, even while the monitor command is pending.
+    private func followDivider(_ edge: DividerEdge) {
+        guard !fixedPreviewEdge, let cursor = cursorPosition(), edge.bounds.contains(cursor) else { return }
+        point.y = cursor.y
+    }
 
     private func present(_ view: NSView, frame: CGRect) {
         let cue: NSPanel
@@ -108,6 +121,10 @@ final class DividerFeedback {
 
     private func chevron(_ edge: DividerEdge, point: CGPoint, height: CGFloat) {
         let frame = feedbackFrame(edge: edge, point: point, mainHeight: height)
+        if let panel, panel.isVisible, panel.contentView is NSImageView {
+            if panel.frame != frame { panel.setFrame(frame, display: false) }
+            return
+        }
         let icon = NSImageView(frame: CGRect(origin: .zero, size: frame.size))
         let symbol = edge.side == .left ? "chevron.right" : "chevron.left"
         icon.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -160,14 +177,14 @@ final class DividerFeedback {
         recognitionTime = started
         if settings.sound == .portal { audio.play(.tick, side: edge.side) }
         if settings.sound == .tick { tick?.play() }
-        if settings.visual == .chevron, let screen = NSScreen.screens.first {
-            chevron(edge, point: point, height: screen.frame.maxY)
-        }
         drawFrame()
     }
 
     func depart() {
         guard stage == .recognized, let edge else { return }
+        // Finish at the last handoff position, before Dock clearance or a
+        // different input device can move the cursor on the outgoing Mac.
+        if settings.visual != .off { followDivider(edge) }
         stage = .departure
         started = now
         if settings.sound == .portal { audio.play(.depart, side: edge.side) }
@@ -197,6 +214,7 @@ final class DividerFeedback {
         self.settings = settings
         reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         stage = .charge
+        fixedPreviewEdge = true
         previewStart = now
         started = now
         startFrames()
@@ -220,7 +238,7 @@ final class DividerFeedback {
             } else if stage == .recognized && elapsed >= 0.5 {
                 depart()
             } else if stage == .departure && elapsed >= 2.93 {
-                if settings.arrival && settings.hasPortal, let p = CGEvent(source: nil)?.location {
+                if settings.arrival && settings.hasPortal, let p = cursorPosition() {
                     arrive(edge: edge, point: p, settings: settings)
                 } else { hide() }
                 return
@@ -239,10 +257,15 @@ final class DividerFeedback {
             (stage == .recognized && age > 4) || (stage == .arrival && age > 0.75) ||
             (stage == .departure && age > 1.8 && previewStart == nil) { hide(); return }
         if stage != .charge && settings.visual != .portal {
-            if settings.visual == .chevron, panel?.isVisible == true {
+            if settings.visual == .chevron, stage != .arrival {
                 let elapsed = now - recognitionTime
-                panel?.alphaValue = min(1, max(0, (0.52 - elapsed) / 0.14))
-                if elapsed > 0.52 { panel?.orderOut(nil) }
+                guard elapsed < 0.52 else {
+                    if panel?.isVisible == true { panel?.orderOut(nil) }
+                    return
+                }
+                if stage == .recognized { followDivider(edge) }
+                if let screen = NSScreen.screens.first { chevron(edge, point: point, height: screen.frame.maxY) }
+                panel?.alphaValue = min(1, (0.52 - elapsed) / 0.14)
             }
             return
         }
@@ -250,14 +273,23 @@ final class DividerFeedback {
             if panel?.isVisible == true { panel?.orderOut(nil) }
             return
         }
-        guard let screen = NSScreen.screens.first else { return }
+        let screens = NSScreen.screens
+        guard let screen = screens.first else { return }
         let height = screen.frame.maxY
         var bounds = edge.bounds
-        if stage == .arrival && !bounds.contains(point) {
-            guard let target = NSScreen.screens.map(\.frame).first(where: {
-                $0.contains(CGPoint(x: point.x, y: height - point.y))
-            }) else { hide(); return }
-            bounds = CGRect(x: target.minX, y: height - target.maxY, width: target.width, height: target.height)
+        if stage == .arrival {
+            // Sample on the first frame too. The pointer can already have
+            // moved since the incoming receiver reported its first motion.
+            point = cursorPosition() ?? point
+            if !bounds.contains(point) {
+                guard let target = screens.lazy.map({ screen in
+                    let frame = screen.frame
+                    return CGRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+                }).first(where: { $0.contains(point) }) else { hide(); return }
+                bounds = target
+            }
+        } else if stage == .charge || stage == .recognized {
+            followDivider(edge)
         }
         let placement = PortalPlacement(bounds: bounds, side: edge.side, point: point,
                                         mainHeight: height, arrival: stage == .arrival)
@@ -282,6 +314,7 @@ final class DividerFeedback {
         timer = nil
         stage = .idle
         previewStart = nil
+        fixedPreviewEdge = false
         edge = nil
         panel?.orderOut(nil)
         audio.stop()
