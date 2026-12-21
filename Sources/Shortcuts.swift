@@ -53,9 +53,22 @@ struct Shortcuts: Codable, Equatable {
         Port.dp1.rawValue: .standard(kVK_ANSI_D, "D")
     ]
 
+    // Older versions allowed P as a full-screen input binding. Keep that
+    // binding active until its owner clears or changes it in Input shortcuts.
+    private static let pip = Shortcut.standard(kVK_ANSI_P, "P")
+    var pipConflict: Port? {
+        Port.allCases.first { inputs[$0.rawValue]?.conflicts(with: Self.pip) == true }
+    }
+
+    var menuActions: [Action] {
+        Action.allCases.filter { $0.fixedInput == nil || self[$0] != nil }
+    }
+
     subscript(_ action: Action) -> Shortcut? {
         switch action {
         case .split: return .standard(kVK_ANSI_1, "1")
+        case .pip: return pipConflict == nil ? Self.pip : nil
+        case .swap: return nil
         case .left: return .standard(kVK_ANSI_2, "2")
         case .right: return .standard(kVK_ANSI_3, "3")
         case .toggle: return .standard(kVK_ANSI_K, "K")

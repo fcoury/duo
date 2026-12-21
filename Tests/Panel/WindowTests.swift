@@ -1,9 +1,11 @@
 import AppKit
+import SwiftUI
 
 // Substituted for the DDC driver in the test-panel build.
 final class Monitor: DisplayLink {
     static let panel = Practice()
     func snapshot() -> State { Self.panel.snapshot() }
+    func route() throws -> VideoRoute { snapshot().route }
     func send(_ command: Command) { Self.panel.send(command) }
 }
 
@@ -11,6 +13,11 @@ final class Monitor: DisplayLink {
 final class DisplayWatcher {
     var report: (String, Bool) -> Void = { _, _ in }
     var disconnected = false
+
+    func observeRoutes(on queue: DispatchQueue, _ observer: ((VideoRoute?) -> Void)?) {
+        dispatchPrecondition(condition: .onQueue(queue))
+        assert(observer == nil)
+    }
 
     func setEnabled(_ enabled: Bool, on queue: DispatchQueue) {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -33,7 +40,7 @@ final class DisplayWatcher {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        UserDefaults.standard.setVolatileDomain(["left": 25, "right": 15, "remember": false, "live": false],
+        UserDefaults.standard.setVolatileDomain(["left": 25, "right": 15, "remember": false, "live": false, "dividerMode": "Off"],
                                                 forName: UserDefaults.argumentDomain)
         let key = "disconnectWhenHidden"
         let previous = UserDefaults.standard.object(forKey: key)
@@ -42,6 +49,7 @@ final class DisplayWatcher {
         let desktop = Desktop()
         let controls = desktop.controls
         assert(!controls.live && !controls.remember && !controls.disconnectWhenHidden)
+        assert(controls.dividerMode == .off && controls.testPushes == 0)
         app.finishLaunching()
         desktop.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
 
@@ -70,7 +78,82 @@ final class DisplayWatcher {
         settled()
         let window = app.windows.compactMap { $0 as? ControlsWindow }.first!
         assert(window.isVisible)
+        let feedback = DividerFeedback()
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let edge = DividerEdge(side: .right, bounds: bounds, neighbors: [])
+        let point = CGPoint(x: bounds.minX, y: bounds.midY)
+        let keyWindow = app.keyWindow
+        feedback.recognize(edge: edge, point: point,
+                           settings: FeedbackSettings(visual: .chevron, sound: .off, arrival: false), simulate: false)
+        let cue = app.windows.first { $0.isVisible && $0.ignoresMouseEvents && $0.level == .popUpMenu }!
+        assert(app.keyWindow === keyWindow && !cue.isKeyWindow && cue.styleMask.contains(.nonactivatingPanel))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.9))
+        assert(!cue.isVisible && window.isVisible)
+        let portal = FeedbackSettings(visual: .portal, sound: .off, arrival: true)
+        func runFrames(_ seconds: Double) {
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        }
+        feedback.charge(edge: edge, point: point, progress: 0.6)
+        runFrames(0.06)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            assert(cue.isVisible && cue.contentView is PortalView)
+        }
+        runFrames(0.2)
+        assert(!cue.isVisible)
+        feedback.recognize(edge: edge, point: point, settings: portal, simulate: false)
+        runFrames(0.06)
+        assert(cue.isVisible && app.keyWindow === keyWindow && cue.ignoresMouseEvents)
+        let effect = cue.contentView as! PortalView
+        feedback.depart()
+        runFrames(0.1)
+        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            guard case .depart = effect.phase else { fatalError("No departure") }
+        }
+        feedback.arrive(edge: edge, point: point, settings: portal)
+        runFrames(0.06)
+        assert(cue.isVisible && !cue.isKeyWindow && app.keyWindow === keyWindow)
+        runFrames(0.85)
+        assert(!cue.isVisible)
+        feedback.recognize(edge: edge, point: point,
+                           settings: FeedbackSettings(visual: .off, sound: .off, arrival: false), simulate: true)
+        assert(!cue.isVisible)
+        feedback.preview(edge: edge, point: point, settings: portal)
+        runFrames(0.62)
+        assert(cue.isVisible)
+        feedback.hide()
+        runFrames(0.6)
+        assert(!cue.isVisible)
+        print("PASS · portal cancels, releases, departs, arrives and previews without changing focus")
+        print("PASS · transient gesture cue leaves focus and clicks alone")
         waitForConnection("Off")
+        func checkFit() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+            let host = window.contentViewController as! NSHostingController<Panel>
+            let ideal = host.sizeThatFits(in: NSSize(width: 1024, height: 768))
+            let actual = window.contentLayoutRect.size
+            assert(abs(actual.width - ideal.width) <= 1 && abs(actual.height - ideal.height) <= 1,
+                   "Window content \(actual) does not fit \(ideal)")
+            assert(window.frame.width <= 1024 && window.frame.height <= 738)
+            func hasScroller(_ view: NSView) -> Bool {
+                if let scroll = view as? NSScrollView, scroll.hasVerticalScroller || scroll.hasHorizontalScroller {
+                    return true
+                }
+                return view.subviews.contains(where: hasScroller)
+            }
+            assert(!hasScroller(host.view))
+        }
+        checkFit()
+        let initialHeight = window.frame.height
+        let initialMessage = controls.message
+        controls.message = Array(repeating: "Diagnostic line", count: 9).joined(separator: "\n")
+        checkFit()
+        assert(window.frame.height > initialHeight)
+        window.close()
+        controls.message = initialMessage
+        desktop.present()
+        checkFit()
+        assert(window.frame.height == initialHeight)
+        print("PASS · full controls fit without scrolling on open, status changes and reopen")
         let menu = desktop.item.menu!
         desktop.menuNeedsUpdate(menu)
         assert(!menu.item(withTitle: "Reconnect Dell")!.isEnabled)
@@ -90,11 +173,22 @@ final class DisplayWatcher {
         controls.run(.split)
         settled()
         assert(!controls.failed && window.isVisible && Monitor.panel.value.layout == 0)
+        controls.run(.pip)
+        settled()
+        assert(window.isVisible && controls.message.contains("PIP") && Monitor.panel.value.mode == .full)
         checkDock(.regular)
+
+        let event = Notification(name: NSApplication.didResignActiveNotification)
+        desktop.applicationDidResignActive(event)
+        checkDock(.regular)
+        assert(!window.hidesOnDeactivate && window.isVisible)
 
         controls.editingShortcuts = true
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
         assert(window.attachedSheet != nil)
+        controls.record(.hdmi2)
+        desktop.applicationDidResignActive(event)
+        assert(controls.recording == nil && window.attachedSheet != nil)
         controls.record(.hdmi2)
         let chord = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option, .command],
                                      timestamp: 0, windowNumber: window.attachedSheet!.windowNumber, context: nil,
@@ -106,7 +200,6 @@ final class DisplayWatcher {
         controls.editingShortcuts = false
         RunLoop.main.run(until: Date().addingTimeInterval(0.4))
 
-        let event = Notification(name: NSApplication.didResignActiveNotification)
         window.miniaturize(nil)
         RunLoop.main.run(until: Date().addingTimeInterval(1))
         assert(window.isMiniaturized, "AppKit did not minimize the test window")
@@ -128,10 +221,37 @@ final class DisplayWatcher {
         controls.onModeChanged = nil
         controls.live = true
         defer { UserDefaults.standard.removeObject(forKey: "live") }
+        desktop.menuNeedsUpdate(menu)
+        let pip = menu.item(withTitle: "Picture in Picture")!
+        menu.performActionForItem(at: menu.index(of: pip))
+        settled()
+        assert(!window.isVisible && Monitor.panel.value.mode == .pipSmall)
+        assert(Monitor.panel.value.main == .thunderbolt && Monitor.panel.value.sub == .dp1)
+        desktop.present()
+        desktop.menuNeedsUpdate(menu)
+        let swap = menu.item(withTitle: "Swap PIP pictures")!
+        menu.performActionForItem(at: menu.index(of: swap))
+        settled()
+        assert(!window.isVisible && Monitor.panel.value.main == .dp1 && Monitor.panel.value.sub == .thunderbolt)
+        assert(Monitor.panel.value.mode == .pipSmall && Monitor.panel.owner == .thunderbolt)
+        desktop.present()
         controls.run(.split)
         settled()
         assert(!window.isVisible && Monitor.panel.value.layout == 0x24)
         checkDock(.accessory)
+        // A background push uses the same command queue as the shortcut.
+        // It must neither dismiss the panel nor bypass the USB cooldown.
+        desktop.present()
+        let before = Monitor.panel.value
+        let owner = Monitor.panel.owner
+        let push = DividerRequest(route: before.route, cancellationReason: { nil })
+        controls.run(.toggle, automatic: push)
+        settled()
+        assert(!controls.failed && window.isVisible && Monitor.panel.owner != owner)
+        controls.run(.toggle, automatic: push)
+        settled()
+        assert(Monitor.panel.owner != owner && Monitor.panel.value == before)
+        Thread.sleep(forTimeInterval: 2.1)
         desktop.present()
         controls.run(.left)
         desktop.showPanel() // Reopened while the action was running.
@@ -144,7 +264,9 @@ final class DisplayWatcher {
         assert(app.activationPolicy() == .regular)
         controls.help = false
         desktop.applicationDidResignActive(event)
-        assert(!window.isVisible)
+        checkDock(.regular)
+        assert(window.isVisible)
+        window.close()
         checkDock(.accessory)
         controls.run(.toggle) // Invalid in full screen. Errors must show the panel.
         settled()
@@ -158,12 +280,12 @@ final class DisplayWatcher {
         checkDock(.accessory)
 
         Thread.sleep(forTimeInterval: 2.1) // USB cooldown
-        controls.run(.split)
+        controls.run(.pip)
         settled()
         desktop.present()
         controls.run(.toggle)
         settled()
-        assert(!controls.failed && !window.isVisible && Monitor.panel.owner == .dp1)
+        assert(!controls.failed && !window.isVisible && Monitor.panel.owner == .dp1 && Monitor.panel.value.mode == .pipSmall)
         checkDock(.accessory)
         assert(desktop.item.menu != nil)
         controls.disconnectWhenHidden = true
@@ -172,8 +294,10 @@ final class DisplayWatcher {
         waitForConnection("Stopped")
         assert(!controls.disconnected)
         print("PASS · opt-in on this Mac, menu reconnect during a DDC error and shutdown")
+        print("PASS · PIP preview, menu entry, picture swap, USB and return to split")
+        print("PASS · automatic USB command preserves the panel and pictures and obeys the cooldown")
         print("PASS · recording and clearing a physical input shortcut in the editor")
         print("PASS · live actions, preview, errors, setup, deactivation, cancel and reopen during a switch")
-        print("PASS · Dock presence on open, minimize, reopen, close and automatic dismissal")
+        print("PASS · Dock presence on open, deactivation, minimize, reopen, close and automatic dismissal")
     }
 }

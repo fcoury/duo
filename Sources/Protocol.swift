@@ -24,6 +24,22 @@ enum Register: UInt8, CaseIterable {
     var hex: String { String(format: "%02X", rawValue) }
 }
 
+// E9 advertises other layouts too. Keep unknown values in diagnostics, but
+// only plan commands for layouts whose main and secondary inputs we understand.
+enum PictureLayout: UInt16, CaseIterable {
+    case full = 0, pipSmall = 0x21, pipLarge = 0x22, split = 0x24
+
+    var isPIP: Bool { self == .pipSmall || self == .pipLarge }
+    var label: String {
+        switch self {
+        case .full: return "Full screen"
+        case .split: return "Equal split"
+        case .pipSmall: return "Small PIP"
+        case .pipLarge: return "Large PIP"
+        }
+    }
+}
+
 enum Packet {
     static func frame(_ payload: [UInt8]) -> [UInt8] {
         let body = [0x80 | UInt8(payload.count)] + payload
@@ -42,26 +58,30 @@ enum Packet {
 // The USB mapping and saved secondary input don't affect this decision.
 struct VideoRoute: Equatable {
     let input, layout: UInt16
+    var mode: PictureLayout? { PictureLayout(rawValue: layout) }
     var main: Port? { Port(rawValue: input & 0xff) }
     var arrival: Port? { Port(rawValue: input >> 8) }
 
     var hidden: Bool {
-        layout == 0 && main != nil && arrival != nil && main != arrival
+        mode == .full && main != nil && arrival != nil && main != arrival
     }
 }
 
 struct State: Equatable {
     var input, layout, panes, usb: UInt16
     var route: VideoRoute { VideoRoute(input: input, layout: layout) }
+    var mode: PictureLayout? { route.mode }
     var main: Port? { route.main }
     var arrival: Port? { route.arrival }
     var sub: Port? { Port(rawValue: panes & 31) }
     var summary: String {
         let primary = main?.name ?? "Unknown"
-        switch layout {
-        case 0: return "Full screen · " + primary
-        case 0x24: return primary + "  |  " + (sub?.name ?? "Unknown")
-        default: return String(format: "Other layout (0x%02X)", layout)
+        guard let mode else { return String(format: "Other layout (0x%02X)", layout) }
+        let secondary = sub?.name ?? "Unknown"
+        switch mode {
+        case .full: return "Full screen · " + primary
+        case .split: return primary + "  |  " + secondary
+        case .pipSmall, .pipLarge: return "\(mode.label) · \(primary) main · \(secondary) inset"
         }
     }
     var report: String {

@@ -6,9 +6,20 @@ func testInputShortcuts() throws {
     assert(bindings[.input(.thunderbolt)]?.label == "⌃⌥⌘T")
     assert(bindings[.input(.dp1)]?.label == "⌃⌥⌘D")
     assert(bindings[.input(.hdmi1)] == nil)
+    assert(bindings[.pip]?.label == "⌃⌥⌘P" && bindings[.swap] == nil)
+    assert(bindings.menuActions.contains(.swap) && !bindings.menuActions.contains(.input(.hdmi1)))
     let defaults = UserDefaults(suiteName: "local.dell-duo.test.\(UUID())")!
     defer { defaults.removeObject(forKey: "inputShortcuts") }
-    for action in [Action.left, .input(.dp1)] {
+    // The same persisted format was used before P was reserved for PIP.
+    struct Legacy: Encodable { let inputs: [UInt16: Shortcut] }
+    let old = Legacy(inputs: [Port.hdmi2.rawValue: bindings[.pip]!])
+    defaults.set(try PropertyListEncoder().encode(old), forKey: "inputShortcuts")
+    var migrated = Shortcuts.read(defaults)
+    assert(migrated[.pip] == nil && migrated.pipConflict == .hdmi2)
+    assert(migrated[.input(.hdmi2)] == bindings[.pip] && migrated.menuActions.contains(.pip))
+    try migrated.assign(nil, to: .hdmi2)
+    assert(migrated[.pip] == bindings[.pip] && migrated.pipConflict == nil)
+    for action in [Action.left, .pip, .input(.dp1)] {
         do {
             try bindings.assign(bindings[action], to: .hdmi1)
             fatalError("Duplicate shortcut was accepted")
@@ -30,10 +41,10 @@ func testInputShortcuts() throws {
             for host in [left, right] {
                 for active in [left, right] {
                     for target in Port.allCases {
-                        for layout: UInt16 in [0, 0x24] {
+                        for layout in PictureLayout.allCases {
                             let d = Fake()
                             d.state.input = host.rawValue << 8 | active.rawValue
-                            d.state.layout = layout
+                            d.state.layout = layout.rawValue
                             d.state.panes = (d.state.panes & ~31) | pair.other(active)!.rawValue
                             let before = d.state
                             let action = Action.input(target)

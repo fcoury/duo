@@ -31,6 +31,8 @@ func testDisplayWatcher() {
         let tb = VideoRoute(input: 0x0f19, layout: 0)
         let dp = VideoRoute(input: 0x0f0f, layout: 0)
         let split = VideoRoute(input: 0x0f19, layout: 0x24)
+        let small = VideoRoute(input: 0x0f19, layout: 0x21)
+        let large = VideoRoute(input: 0x0f0f, layout: 0x22)
         var picture: VideoRoute? = tb
         let display = TestDisplay()
         var reads = 0
@@ -46,7 +48,17 @@ func testDisplayWatcher() {
         watcher.setEnabled(false, on: queue)
         poll(tb, 3)
         assert(reads == 0 && display.changes.isEmpty)
+        var samples = [VideoRoute?]()
+        watcher.observeRoutes(on: queue) { samples.append($0) }
+        poll(tb, 2)
+        poll(small)
+        poll(nil)
+        watcher.tick(asleep: true)
+        assert(reads == 4 && samples == [tb, tb, small, nil] && display.changes.isEmpty)
         watcher.setEnabled(true, on: queue)
+        poll(large)
+        assert(reads == 5 && samples.count == 5 && samples.last == large)
+        watcher.observeRoutes(on: queue, nil)
         poll(tb)
         poll(nil)
         poll(tb)
@@ -65,6 +77,21 @@ func testDisplayWatcher() {
         poll(tb, 2)
         poll(split)
         assert(display.changes == [false, true, false, true])
+        for pip in [small, large] {
+            poll(tb, 2)
+            assert(!display.active)
+            poll(pip)
+            assert(display.active && !watcher.disconnected)
+            poll(tb, 2)
+            watcher.reconnect()
+            poll(tb, 3)
+            assert(display.active)
+            poll(pip)
+            poll(tb, 2)
+            assert(!display.active) // A visible PIP ends the manual override.
+            poll(pip)
+            assert(display.active)
+        }
         poll(tb, 2)
         picture = nil
         let before = reads
@@ -105,6 +132,10 @@ func testDisplayWatcher() {
         assert(!display.active)
         watcher.shutdown()
         assert(display.active && !watcher.disconnected)
+        let stoppedAt = reads
+        poll(tb, 2)
+        assert(stoppedAt == reads)
     }
     print("PASS · opt-in, direct return, split, unknown inputs, read loss, manual override, last screen and shutdown")
+    print("PASS · one route read for both features, PIP reconnect and manual override reset")
 }

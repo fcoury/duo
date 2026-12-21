@@ -26,6 +26,7 @@ final class Fake: DisplayLink {
     var ignored = false
     var failedSend = false
     var recall: UInt16?
+    var recalledMain: Port?
     func snapshot() throws -> State {
         if blocked { throw Problem("no unique target") }
         if droppedReads > 0 && !commands.isEmpty {
@@ -38,7 +39,10 @@ final class Fake: DisplayLink {
         commands.append(command)
         if failedSend { throw Problem("uncertain delivery") }
         if !ignored { state = command.applying(to: state) }
-        if command == .layout(true), let recall { state.panes = recall }
+        if case .layout = command {
+            if let recall { state.panes = recall }
+            if let recalledMain { state.input = (state.input & 0xff00) | recalledMain.rawValue }
+        }
     }
     @discardableResult
     func run(_ action: Action, _ live: Bool = true, _ pair: Pair = Pair(left:.thunderbolt,right:.dp1)) throws -> Outcome {
@@ -54,6 +58,10 @@ func rejects(_ action: () throws -> Outcome) {
     static func main() throws {
         testLoginLaunch()
         try testInputShortcuts()
+        try testPIP()
+        dividerTests()
+        arrivalTests()
+        try dividerSwitchTests()
         try testDesktop()
         testMacDisplayConnection()
         testDisplayWatcher()
@@ -74,7 +82,9 @@ func rejects(_ action: () throws -> Outcome) {
             assert(Packet.decode(b,for:Register.allCases[(i+1)%4]) == nil)
         }
         assert(Command.usb.frame == [0x84,3,0xe7,0xff,0,0xa0])
-        assert(Command.layout(true).frame == [0x84,3,0xe9,0,0x24,0x75])
+        assert(Command.layout(.split).frame == [0x84,3,0xe9,0,0x24,0x75])
+        assert(Command.layout(.pipSmall).frame == [0x84,3,0xe9,0,0x21,0x70])
+        assert(Command.layout(.pipLarge).frame == [0x84,3,0xe9,0,0x22,0x73])
         assert(Command.swap.frame == [0x84,3,0xe5,0xf0,0x10,0xbd])
         assert(Packet.get(.input) == [0x82,1,0x60,0xdc])
         print("PASS · real Dell replies, corruption, truncation, checksums and golden frames")
@@ -103,7 +113,7 @@ func rejects(_ action: () throws -> Outcome) {
         let observed = Fake()
         observed.state.usb = 0x2140
         try observed.run(.split)
-        assert(observed.commands == [.layout(true), .secondary(0x672f)])
+        assert(observed.commands == [.layout(.split), .secondary(0x672f)])
         assert(observed.state == State(input:0x1919, layout:0x24, panes:0x672f, usb:0x2140))
         print("PASS · observed Thunderbolt and DP 1 split on U5226KW")
 
@@ -115,7 +125,7 @@ func rejects(_ action: () throws -> Outcome) {
                     for host in [left,right] {
                         let d = Fake()
                         d.state.input = host.rawValue << 8 | active.rawValue
-                        for action in [Action.split,.toggle,.left,.right,.split,.right,.split,.left] {
+                        for action in [Action.pip,.toggle,.swap,.split,.toggle,.left,.right,.split,.pip,.right,.split,.left] {
                             let before = d.state, count = d.commands.count
                             try d.run(action,false,p)
                             assert(d.state == before && d.commands.count == count)
@@ -125,10 +135,12 @@ func rejects(_ action: () throws -> Outcome) {
                             case .left: assert(s.layout == 0 && s.main == left)
                             case .right: assert(s.layout == 0 && s.main == right)
                             case .split: assert(s.layout == 0x24 && s.main == left && s.sub == right)
+                            case .pip: assert(s.mode == .pipSmall && s.main == before.main && s.sub == p.other(before.main!))
+                            case .swap: assert(result.sent == [.swap] && s.main == before.sub && s.sub == before.main)
                             case .toggle: assert(result.sent == [.usb] && s == before)
                             case .input(let target): assert(s.layout == 0 && s.main == target)
                             }
-                            if action != .toggle {
+                            if action != .toggle && action != .swap {
                                 let again = try d.run(action,true,p)
                                 assert(again.sent.isEmpty)
                             }
@@ -155,10 +167,10 @@ func rejects(_ action: () throws -> Outcome) {
         assert(d.commands.isEmpty)
         d.blocked = false; d.ignored = true
         rejects { try d.run(.split) }
-        assert(d.commands == [.layout(true)])
+        assert(d.commands == [.layout(.split)])
         d.commands = []; d.ignored = false; d.droppedReads = 2; d.recall = 0x2ab3
         try d.run(.split)
-        assert(d.commands == [.layout(true),.secondary(0x2aaf)])
+        assert(d.commands == [.layout(.split),.secondary(0x2aaf)])
         d.commands = []; d.failedSend = true
         rejects { try d.run(.toggle) }
         assert(d.commands == [.usb])

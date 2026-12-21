@@ -41,6 +41,39 @@ func testDesktop() throws {
     assert(watch.observe(reset,now:53,saved:true) == .wait)
     assert(watch.observe(reset,now:58,saved:true) == .restore)
 
+    // The main desktop can have identical geometry before and after PIP.
+    watch.settled(full, now:60, protect:false)
+    watch.leaving()
+    assert(watch.observe(full, now:62, saved:true) == .wait && !watch.canCapture(full))
+    assert(watch.observe(full, now:66, saved:true) == .restore)
+    assert(DesktopKind.confirmed(by: VideoRoute(input:0x1919,layout:0)) == .full)
+    assert(DesktopKind.confirmed(by: VideoRoute(input:0x190f,layout:0x24)) == .split)
+    assert(DesktopKind.confirmed(by: VideoRoute(input:0x19ff,layout:0)) == nil)
+    assert(DesktopKind.confirmed(by: VideoRoute(input:0x1919,layout:0x41)) == nil)
+    for mode in [PictureLayout.pipSmall, .pipLarge] {
+        for input: UInt16 in [0x1919, 0x190f] {
+            let pip = State(input:input, layout:mode.rawValue, panes:0x672f, usb:0x2140)
+            var reads = 0
+            let memory = DesktopMemory { reads += 1; return pip.route }
+            var reports = [String]()
+            memory.report = { message, _ in reports.append(message) }
+            memory.setEnabled(true)
+            memory.tick(pip.route)
+            memory.beforeSwitch(pip)
+            memory.manual(restoreSaved: false)
+            memory.manual(restoreSaved: true)
+            assert(reads == 2 && memory.paused && reports.count == 4)
+            assert(reports.allSatisfy { $0.contains("paused during PIP") })
+            memory.tick(nil)
+            assert(memory.paused && reads == 2 && reports.last!.contains("Waiting"))
+            memory.setEnabled(false)
+            memory.beforeSwitch(pip)
+            memory.tick(pip.route)
+            memory.manual(restoreSaved: true)
+            assert(reads == 2 && reports.count == 5)
+        }
+    }
+
     let id = WindowKey(pid:15,launched:Date(),number:42)
     let reused = WindowKey(pid:id.pid,launched:id.launched.addingTimeInterval(10),number:id.number)
     let pos = CGRect(x:3200,y:-600,width:500,height:400)

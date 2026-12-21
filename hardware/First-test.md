@@ -19,12 +19,12 @@ For a staged migration, keep the Sabrent on the first Mac until both pictures wo
 ## Verify in order
 
 1. Start full screen on Thunderbolt. Read the display state on the Pro. Verify the Air can show its own picture and read the display state when selected with the joystick. Return to Thunderbolt.
-2. Request the equal split. Check both pictures and read the state from each Mac. In PBP, the two Macs should see the same main and secondary inputs. Their local connections should differ.
+2. Request **Equal split** or **Picture in Picture**. Check both pictures and read the state from each Mac. Both Macs should see the same main and secondary inputs. Their local connections should differ.
 3. Open an empty text document on each Mac. Switch USB once. Wait for the devices to reconnect. Test typing and pointer movement. Switch back from the other Mac and test again. Both pictures should stay in place.
 4. Test the shortcuts in both directions. Test full screen on each Mac and return to split from each. Check that the other displays remain usable.
 
 ## Recover
 
-Use a laptop trackpad or the Dell joystick if USB or video stops responding. For video, set **PIP/PBP Mode → Off**, then **Input Source → Thunderbolt (140 W)**. For USB in PBP, use the monitor’s **USB Switch** shortcut. Recheck the downstream connections and upstream assignments. A lost control link after a change leaves the result uncertain. Check the picture before sending another command.
+Use a laptop trackpad or the Dell joystick if USB or video stops responding. For video, set **PIP/PBP Mode → Off**, then **Input Source → Thunderbolt (140 W)**. For USB in PBP or PIP, use the monitor’s **USB Switch** shortcut. Recheck the downstream connections and upstream assignments. A lost control link after a change leaves the result uncertain. Check the picture before sending another command.
 
 See the [Dell U5226KW user guide](https://device.report/m/87666d35a3111130d3f2cab8d06f4eebd6a078faa7c81461fba2bcb19bd08163.pdf#page=73) for the USB menu and KVM wiring.

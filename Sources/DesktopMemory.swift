@@ -1,33 +1,46 @@
 import Foundation
 
 // All access, including pre-switch capture, is serialized with Dell commands.
-// Sampling Quartz also covers changes made on the other Mac or with the joystick.
-// It does not poll the DDC bus, read window titles, or communicate with the peer.
+// DisplayWatcher supplies the layout even for changes made on the other Mac
+// or with the joystick. Manual actions always check the layout afresh.
 final class DesktopMemory {
     static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Dell Duo/desktops.plist")
     private var layouts = Layouts()
     private var loaded = false
     private var watch = LayoutWatch()
-    private var timer: DispatchSourceTimer?
+    private var enabled = false
+    private(set) var paused = true
+    private let readRoute: () throws -> VideoRoute
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     private var lastNote = ""
     var report: (String, Bool) -> Void = { _, _ in }
 
-    func start(on queue: DispatchQueue) {
-        stop()
-        let source = DispatchSource.makeTimerSource(queue: queue)
-        source.setEventHandler { [weak self] in self?.tick() }
-        source.schedule(deadline: .now(), repeating: 2, leeway: .milliseconds(200))
-        timer = source
-        source.resume()
+    init(readRoute: @escaping () throws -> VideoRoute = { try Monitor().route() }) {
+        self.readRoute = readRoute
     }
 
-    func stop() {
-        timer?.cancel()
-        timer = nil
+    func setEnabled(_ enabled: Bool) {
+        self.enabled = enabled
+        paused = true
         watch = LayoutWatch()
         lastNote = ""
+    }
+
+    private func desktop(for route: VideoRoute) throws -> MacScreens {
+        paused = true
+        guard let kind = DesktopKind.confirmed(by: route) else {
+            // The main Mac may never see a geometry change in or out of PIP.
+            watch.leaving()
+            throw Problem(route.mode?.isPIP == true ? "Desktop memory paused during PIP." :
+                          "Desktop memory paused for an unknown Dell layout.")
+        }
+        guard let screen = try? MacScreens.read(), screen.geometry.kind == kind else {
+            _ = watch.observe(nil, now: now, saved: false)
+            throw Problem("Waiting for a full or split Dell desktop…")
+        }
+        paused = false
+        return screen
     }
 
     private func load() throws {
@@ -59,12 +72,12 @@ final class DesktopMemory {
 
     // Called only once, immediately before the first live video write.
     func beforeSwitch(_ state: State) {
-        guard timer != nil else { return }
+        guard enabled else { return }
         defer { watch.leaving() }
         do {
+            let g = try desktop(for: state.route).geometry
             try load()
-            let g = try MacScreens.read().geometry
-            guard watch.canCapture(g), (state.layout == 0x24) == (g.kind == .split) else { return }
+            guard watch.canCapture(g) else { return }
             if watch.current == nil, let previous = layouts.profiles[g.key],
                !previous.geometry.matches(g) { return }
             try save(g, explicit: true)
@@ -89,15 +102,19 @@ final class DesktopMemory {
             } else { stable = 0 }
         }
         guard stable == 3 else { throw Problem("Arrangement not confirmed. Saved layout kept.") }
+        guard try DesktopKind.confirmed(by: readRoute()) == g.kind else {
+            throw Problem("The Dell layout changed during restore. Saved layout kept.")
+        }
         let result = try MacWindows.restore(saved)
         watch.settled(saved.geometry, now: now, protect: false)
         lastNote = "\(g.kind.label) restored. " + result
     }
 
     func manual(restoreSaved: Bool) {
+        guard enabled else { return }
         do {
+            let screen = try desktop(for: readRoute())
             try load()
-            let screen = try MacScreens.read()
             if restoreSaved {
                 try restore(screen)
             } else {
@@ -108,21 +125,24 @@ final class DesktopMemory {
         report(lastNote, MacWindows.available)
     }
 
-    private func tick() {
-        guard timer != nil else { return }
+    func tick(_ route: VideoRoute?) {
+        guard enabled else { return }
+        // A missing reply alone is not a transition. Skip this sample without
+        // causing a restore when the same layout answers again.
+        guard let route else {
+            paused = true
+            report("Waiting for the Dell layout…", MacWindows.available)
+            return
+        }
         do {
+            let screen = try desktop(for: route)
             try load()
-            guard let screen = try? MacScreens.read() else {
-                _ = watch.observe(nil, now: now, saved: false)
-                report("Waiting for a full or split Dell desktop…", MacWindows.available)
-                return
-            }
             let g = screen.geometry
             let saved = layouts.profiles[g.key] != nil
             let previous = watch.current
             switch watch.observe(g, now: now, saved: saved) {
             case .wait:
-                if previous != g.key {
+                if previous != g.key || watch.interrupted {
                     report("Waiting for displays to settle…", MacWindows.available)
                     return
                 }

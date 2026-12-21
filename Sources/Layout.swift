@@ -3,6 +3,17 @@ import Foundation
 enum DesktopKind: String, Codable {
     case full, split
     var label: String { self == .split ? "Split" : "Full screen" }
+
+    // A PIP main picture advertises the same 6144 × 2560 modes as full
+    // screen. Only a matching monitor layout and macOS timing may use a profile.
+    static func confirmed(by route: VideoRoute) -> DesktopKind? {
+        guard route.main != nil, route.arrival != nil else { return nil }
+        switch route.mode {
+        case .full: return .full
+        case .split: return .split
+        default: return nil
+        }
+    }
 }
 
 struct Resolution: Codable, Equatable {
@@ -78,7 +89,7 @@ struct LayoutWatch {
     private(set) var current: String?
     private var candidate: Geometry?
     private var since = 0.0
-    private var interrupted = false
+    private(set) var interrupted = false
     private var protected = false
 
     mutating func observe(_ geometry: Geometry?, now: Double, saved: Bool) -> Decision {

@@ -16,6 +16,7 @@ final class DisplayWatcher {
     private let display: DisplayConnection
     private let read: () throws -> VideoRoute
     private var timer: DispatchSourceTimer?
+    private var observer: ((VideoRoute?) -> Void)?
     private var enabled = false
     private var target: DellDisplayID?
     private var candidate: VideoRoute?
@@ -39,6 +40,19 @@ final class DisplayWatcher {
             restore()
             return
         }
+        start(on: queue)
+        report("Checking which input is visible…", false)
+    }
+
+    // Desktop memory needs the actual layout even with auto-disconnect off.
+    // One poll serves both features without sharing a stale DDC connection.
+    func observeRoutes(on queue: DispatchQueue, _ observer: ((VideoRoute?) -> Void)?) {
+        self.observer = observer
+        if observer != nil { start(on: queue) }
+        else { stopIfIdle() }
+    }
+
+    private func start(on queue: DispatchQueue) {
         guard timer == nil else { return }
         let source = DispatchSource.makeTimerSource(queue: queue)
         source.setEventHandler { [weak self] in
@@ -47,12 +61,18 @@ final class DisplayWatcher {
         source.schedule(deadline: .now(), repeating: 2, leeway: .milliseconds(250))
         timer = source
         source.resume()
-        report("Checking which input is visible…", false)
+    }
+
+    private func stopIfIdle() {
+        guard !enabled, observer == nil, !disconnected else { return }
+        timer?.cancel()
+        timer = nil
     }
 
     func shutdown() {
         timer?.cancel()
         timer = nil
+        observer = nil
         enabled = false
         restore()
     }
@@ -79,8 +99,7 @@ final class DisplayWatcher {
             }
         }
         if !enabled {
-            timer?.cancel()
-            timer = nil
+            stopIfIdle()
             report("", false)
         } else {
             report(manualOverride ? "Keeping the Dell connected until this Mac is visible again." :
@@ -89,7 +108,10 @@ final class DisplayWatcher {
     }
 
     func tick(asleep: Bool = false) {
-        guard enabled else { restore(); return }
+        if !enabled {
+            if disconnected { restore(); return }
+            guard observer != nil else { return }
+        }
         if let target {
             if display.isActive(target) {
                 // macOS can bring the display back on wake or after a replug.
@@ -106,6 +128,8 @@ final class DisplayWatcher {
             route = try read()
             failedReads = 0
         } catch {
+            observer?(nil)
+            guard enabled else { return }
             candidate = nil
             failedReads += 1
             // The panel briefly drops DDC during a switch. Longer outages
@@ -120,9 +144,11 @@ final class DisplayWatcher {
             return
         }
 
+        defer { observer?(route) }
+        guard enabled else { return }
         if !route.hidden {
             candidate = nil
-            if route.layout == 0x24 || (route.layout == 0 && route.main != nil && route.arrival == route.main) {
+            if let mode = route.mode, mode != .full || (route.main != nil && route.arrival == route.main) {
                 manualOverride = false
             }
             restore()
