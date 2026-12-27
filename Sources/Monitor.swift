@@ -52,6 +52,11 @@ final class Monitor: DisplayLink {
         return try readRoute()
     }
 
+    // Only needed when a hook must distinguish the secondary input from a hidden Mac.
+    func secondaryInput() throws -> Port? {
+        Port(rawValue: try read(.panes) & 31)
+    }
+
     private func readState() throws -> State {
         let video = try readRoute()
         return try State(input: video.input, layout: video.layout, panes: read(.panes), usb: read(.usb))

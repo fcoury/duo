@@ -195,10 +195,52 @@ final class Controls: ObservableObject {
         observeRoutes()
     }
 
+    @Published var editingScripts = false
+    @Published var scriptStatus = ""
+    @Published var eventScripts = false {
+        didSet {
+            guard practice == nil, oldValue != eventScripts else { return }
+            defaults.set(eventScripts, forKey: "eventScripts")
+            observeRoutes()
+        }
+    }
+    let hooks = EventHooks()
+    private let scriptQueue = DispatchQueue(label: "local.dell-duo.scripts", qos: .utility)
+    private var transitions = DisplayTransitions()
+    private var latestRoute: VideoRoute?
+
+    func runScripts(_ event: DisplayEvent) {
+        guard practice == nil, eventScripts else { return }
+        queue.async { self.submit(DisplaySample(event: event, route: self.latestRoute)) }
+    }
+
+    private func submit(_ sample: DisplaySample) {
+        scriptQueue.async { [self] in
+            let result = hooks.run(sample)
+            DispatchQueue.main.async {
+                self.scriptStatus = result
+                self.history = Array((self.history + [result]).suffix(80))
+                self.defaults.set(result, forKey: "lastScriptStatus")
+            }
+        }
+    }
+
     private func observeRoutes() {
         let remember = self.remember, detect = dividerMode != .off
+        let scripts = eventScripts
         queue.async { [self] in
-            guard remember || detect else {
+            if scripts {
+                watcher.usage = { [weak self] sample in
+                    guard let self else { return }
+                    self.latestRoute = sample?.route
+                    if let change = self.transitions.observe(sample) { self.submit(change) }
+                }
+            } else {
+                watcher.usage = nil
+                transitions = DisplayTransitions()
+                latestRoute = nil
+            }
+            guard remember || detect || scripts else {
                 self.watcher.observeRoutes(on: self.queue, nil)
                 return
             }
@@ -220,7 +262,7 @@ final class Controls: ObservableObject {
     }
 
     private var canPush: Bool {
-        !busy && !editingShortcuts && !help && !confirm && practice == nil &&
+        !busy && !editingScripts && !editingShortcuts && !help && !confirm && practice == nil &&
             (dividerMode == .test || (dividerMode == .live && live && !coolingDown))
     }
 
@@ -348,6 +390,8 @@ final class Controls: ObservableObject {
         left = Port(rawValue: UInt16(clamping: defaults.integer(forKey: "left"))) ?? .thunderbolt
         right = Port(rawValue: UInt16(clamping: defaults.integer(forKey: "right"))) ?? .dp1
         live = defaults.bool(forKey: "live")
+        eventScripts = practice == nil && defaults.bool(forKey: "eventScripts")
+        scriptStatus = defaults.string(forKey: "lastScriptStatus") ?? ""
         disconnectWhenHidden = practice == nil ? defaults.bool(forKey: "disconnectWhenHidden") : false
         if practice != nil { left = .thunderbolt; right = .dp1; live = true }
         else if let mode = defaults.string(forKey: "dividerMode").flatMap(DividerMode.init(rawValue:)) {
@@ -584,7 +628,11 @@ struct Panel: View {
 
     private var macSettings: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("This Mac").font(.title2.bold())
+            HStack {
+                Text("This Mac").font(.title2.bold())
+                Spacer()
+                Button("Event scripts…") { c.editingScripts = true }.controlSize(.small)
+            }
             dividerControls
             Divider()
             connectionControls
@@ -638,6 +686,7 @@ struct Panel: View {
         }
         .padding(22).fixedSize()
         .disabled(c.busy)
+        .sheet(isPresented: $c.editingScripts) { ScriptSettings(c: c) }
         .sheet(isPresented: $c.editingShortcuts, onDismiss: c.stopRecording) {
             InputShortcuts(c: c)
         }
@@ -916,7 +965,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
 
     private func dismissControls() {
         guard let window, window.isVisible, !minimizing, !window.isMiniaturized, window.attachedSheet == nil,
-              !controls.help, !controls.confirm, !controls.editingShortcuts else { return }
+              !controls.help, !controls.editingScripts, !controls.confirm, !controls.editingShortcuts else { return }
         window.close()
     }
 
@@ -1142,3 +1191,50 @@ final class Desktop: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDe
     }
 }
 #endif
+
+private struct ScriptSettings: View {
+    @ObservedObject var c: Controls
+    @State private var counts = [DisplayEvent: Int]()
+
+    private func refresh() {
+        for event in DisplayEvent.allCases {
+            do { counts[event] = try c.hooks.scripts(event).count }
+            catch { counts[event] = nil; c.scriptStatus = error.localizedDescription }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Event scripts").font(.title2.bold())
+            Toggle("Run scripts when display usage changes", isOn: $c.eventScripts)
+            Text("Duo runs executable files on this Mac when it starts or the Dell’s visibility changes. Only add scripts you trust. Run triggers an event immediately.")
+                .font(.callout).foregroundStyle(.secondary)
+            ForEach(DisplayEvent.allCases, id: \.self) { event in
+                HStack {
+                    Text(event.title)
+                    Spacer()
+                    let count = counts[event] ?? 0
+                    Text(count == 1 ? "1 script" : "\(count) scripts").foregroundStyle(.secondary)
+                    Button("Run") { c.runScripts(event) }.disabled(!c.eventScripts || count == 0)
+                }
+            }
+            if !c.scriptStatus.isEmpty {
+                Text(c.scriptStatus).font(.caption).textSelection(.enabled).lineLimit(4)
+            }
+            HStack {
+                Button("Open Scripts Folder…") {
+                    do {
+                        for event in DisplayEvent.allCases {
+                            try FileManager.default.createDirectory(at: c.hooks.folder(event), withIntermediateDirectories: true)
+                        }
+                        NSWorkspace.shared.open(c.hooks.root)
+                    } catch { c.scriptStatus = error.localizedDescription }
+                }
+                Spacer()
+                Button("Done") { c.editingScripts = false }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 410).fixedSize(horizontal: false, vertical: true)
+            .onAppear { refresh() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refresh() }
+    }
+}

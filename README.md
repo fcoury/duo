@@ -76,6 +76,31 @@ Open **Controls & setup…** on the Mac whose desktop you want to change. Check 
 - Choose **Reconnect Dell** in the menu bar or the controls window to undo a disconnection. This works without a monitor reply and leaves the selected input alone. The Dell stays connected until this Mac is visible again. To see its picture immediately, also select its input, **Equal split** or **Picture in Picture**.
 - Clearing the checkbox or quitting Dell Duo restores the display it disconnected. A prolonged loss of monitor replies also triggers recovery. The setting works independently of **Live controls** and desktop memory, including in monitor preview. Practice mode never touches displays.
 
+## Event scripts
+
+Open **Controls & setup… → This Mac → Event scripts…** and choose **Open Scripts Folder…**. Put trusted executable files with a shebang in either directory under `~/.config/duo/hooks/`. Enable **Run scripts when display usage changes** on each Mac separately. This works in preview and with automatic disconnection and desktop memory off. Practice mode never runs scripts.
+
+- `dell-active/` runs when this Mac has an active Dell screen and supplies the main image or the second picture in split or PIP.
+- `dell-inactive/` runs when the Dell leaves the desktop or another input takes over and this Mac is no longer visible.
+
+Duo runs the initial event after startup or enabling scripts, then only on changes. It waits for two matching polls about two seconds apart. Sleep and unknown readings interrupt confirmation. A USB switch alone does nothing. **Run** executes the chosen event immediately, even if it differs from the current state. Use the other Run button to undo a font test.
+
+Duo executes nonhidden executable files in filename order from the event directory, as your user, without loading a shell profile. Each gets ten seconds. Failures appear in the sheet and diagnostics and do not prevent later scripts from running. Use absolute paths. `DUO_EVENT` is the directory name, `DUO_INPUT` is this Mac’s input name and `DUO_LAYOUT` is the current picture label. Unavailable details are empty.
+
+### Rex font example
+
+Enable **Rex → Settings → General → Remote Control** to let Rex clients perform actions in the app. The [example script](Tools/hooks/rex-font.sh) uses the Mac’s local hostname as its Rex client label. Verify this with `rex --autostart=false client list`. Install the same script in both folders before enabling events.
+
+```sh
+for event in dell-active dell-inactive; do
+    dir="$HOME/.config/duo/hooks/$event"
+    mkdir -p "$dir"
+    install -m 700 Tools/hooks/rex-font.sh "$dir/rex-font.sh"
+done
+```
+
+The script sets 21.5 pt when active and 16.5 pt when inactive. When Rex is closed it writes the starting font size without launching Rex.
+
 ## Dismissing the controls
 
 Clicking away or switching apps leaves the controls and Dock icon visible. The window closes when you press **Esc**, click the close button or complete a manual live action. Divider pushes, previews, practice actions and refreshes leave it open. Failed manual actions show the error. Switching apps stops shortcut recording.

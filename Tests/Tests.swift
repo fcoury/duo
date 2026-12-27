@@ -65,6 +65,7 @@ func rejects(_ action: () throws -> Outcome) {
         try testDesktop()
         testMacDisplayConnection()
         testDisplayWatcher()
+        try testEventHooks()
         let fixture = try String(contentsOfFile:"hardware/u5226kw-full.txt", encoding:.utf8)
         let packets = fixture.components(separatedBy:"\n").filter { $0.hasPrefix("6e ") }
         assert(packets.count == 4)

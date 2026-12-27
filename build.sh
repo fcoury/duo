@@ -5,7 +5,7 @@ out="${DUO_OUTPUT:-build}"
 app="$out/Dell Duo.app"
 mkdir -p build
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$PWD/build/ModuleCache}"
-divider=(Sources/DividerGesture.swift Sources/HubMouse.swift Sources/PointerHold.swift Sources/DividerMonitor.swift
+divider=(Sources/EventHooks.swift Sources/DividerGesture.swift Sources/HubMouse.swift Sources/PointerHold.swift Sources/DividerMonitor.swift
          Sources/DividerFeedback.swift Sources/PortalAudio.swift Sources/PortalView.swift)
 if [[ "${1:-}" == test-panel ]]; then
     # Use the actual controls and AppKit window with no monitor driver linked.

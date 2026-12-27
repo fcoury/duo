@@ -13,6 +13,7 @@ final class Monitor: DisplayLink {
 final class DisplayWatcher {
     var report: (String, Bool) -> Void = { _, _ in }
     var disconnected = false
+    var usage: ((DisplaySample?) -> Void)?
 
     func observeRoutes(on queue: DispatchQueue, _ observer: ((VideoRoute?) -> Void)?) {
         dispatchPrecondition(condition: .onQueue(queue))
@@ -40,7 +41,7 @@ final class DisplayWatcher {
     static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
-        UserDefaults.standard.setVolatileDomain(["left": 25, "right": 15, "remember": false, "live": false, "dividerMode": "Off"],
+        UserDefaults.standard.setVolatileDomain(["left": 25, "right": 15, "remember": false, "eventScripts": false, "live": false, "dividerMode": "Off"],
                                                 forName: UserDefaults.argumentDomain)
         let key = "disconnectWhenHidden"
         let previous = UserDefaults.standard.object(forKey: key)

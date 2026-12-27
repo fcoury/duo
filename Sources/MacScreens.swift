@@ -16,7 +16,11 @@ struct MacScreens {
         return CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode] ?? []
     }
 
-    static func read() throws -> MacScreens {
+    private static func isDell(_ id: CGDirectDisplayID, _ name: String) -> Bool {
+        CGDisplayVendorNumber(id) == 0x10ac && ["DELL U5226KW", "U5226KW"].contains(name)
+    }
+
+    private static func displayNames() -> [(CGDirectDisplayID, String)] {
         func names() -> [(CGDirectDisplayID, String)] {
             NSScreen.screens.compactMap { screen in
                 guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32
@@ -24,7 +28,20 @@ struct MacScreens {
                 return (id, screen.localizedName)
             }
         }
-        let displays = Thread.isMainThread ? names() : DispatchQueue.main.sync(execute: names)
+        return Thread.isMainThread ? names() : DispatchQueue.main.sync(execute: names)
+    }
+
+    // Geometry may be unsettled during a mode change. Check presence independently.
+    static func dellPresent() -> Bool? {
+        let displays = displayNames()
+        guard !displays.isEmpty, displays.allSatisfy({ id, _ in
+            CGDisplayIsActive(id) != 0 && CGDisplayIsAsleep(id) == 0
+        }) else { return nil }
+        return displays.contains(where: isDell)
+    }
+
+    static func read() throws -> MacScreens {
+        let displays = displayNames()
         var ids = [String: CGDirectDisplayID]()
         var screens = [String: ScreenLayout]()
         var kind: DesktopKind?
@@ -35,7 +52,7 @@ struct MacScreens {
                 throw Problem("Waiting for active, unmirrored displays.")
             }
             let key: String
-            if CGDisplayVendorNumber(id) == 0x10ac && ["DELL U5226KW", "U5226KW"].contains(name) {
+            if isDell(id, name) {
                 guard kind == nil else { throw Problem("Multiple Dell displays. Desktop restore is paused.") }
                 key = "Dell-" + String(CGDisplaySerialNumber(id))
                 // macOS changes the available native timings when the Dell

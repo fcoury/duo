@@ -14,7 +14,8 @@ extension MacDisplayConnection: DisplayConnection {}
 // Only restore a display this instance disabled, even if the cable is moved.
 final class DisplayWatcher {
     private let display: DisplayConnection
-    private let read: () throws -> VideoRoute
+    private let read: (() throws -> VideoRoute)?
+    var usage: ((DisplaySample?) -> Void)?
     private var timer: DispatchSourceTimer?
     private var observer: ((VideoRoute?) -> Void)?
     private var enabled = false
@@ -26,7 +27,7 @@ final class DisplayWatcher {
     var report: (String, Bool) -> Void = { _, _ in }
 
     init(display: DisplayConnection = MacDisplayConnection(),
-         read: @escaping () throws -> VideoRoute = { try Monitor().route() }) {
+         read: (() throws -> VideoRoute)? = nil) {
         self.display = display
         self.read = read
     }
@@ -73,6 +74,7 @@ final class DisplayWatcher {
         timer?.cancel()
         timer = nil
         observer = nil
+        usage = nil
         enabled = false
         restore()
     }
@@ -108,6 +110,7 @@ final class DisplayWatcher {
     }
 
     func tick(asleep: Bool = false) {
+        if asleep { usage?(nil) }
         if !enabled {
             if disconnected { restore(); return }
             guard observer != nil else { return }
@@ -125,9 +128,18 @@ final class DisplayWatcher {
         guard !asleep else { candidate = nil; return }
         let route: VideoRoute
         do {
-            route = try read()
+            let monitor = Monitor()
+            route = try read?() ?? monitor.route()
+            if let usage {
+                var sub: Port?
+                if read == nil, route.mode != .full, route.main != route.arrival {
+                    sub = try? monitor.secondaryInput()
+                }
+                usage(DisplaySample.read(route, secondary: sub, present: MacScreens.dellPresent()))
+            }
             failedReads = 0
         } catch {
+            usage?(DisplaySample.read(nil, secondary: nil, present: MacScreens.dellPresent()))
             observer?(nil)
             guard enabled else { return }
             candidate = nil
