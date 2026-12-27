@@ -2,8 +2,8 @@ import Foundation
 import IOKit.hid
 import IOKit.hidsystem
 
-// Observe only relative mouse movement and button transitions. No keyboard interface,
-// event interception. All callbacks run on the main loop.
+// Observe only relative movement and buttons on the receiver's mouse interface.
+// All callbacks run on the main loop.
 final class HubMouse {
     private var manager: IOHIDManager?
     private var mice = Set<IOHIDDevice>()
@@ -14,6 +14,29 @@ final class HubMouse {
 
     var attached: Bool { mice.count == 1 }
     var detached: Bool { manager != nil && mice.isEmpty }
+
+    // Quartz identifies the event service beneath the HID interface. Look
+    // it up for this attachment only. The ID changes on every USB switch.
+    var movementSender: UInt64? {
+        guard attached, let device = mice.first else { return nil }
+        let service = IOHIDDeviceGetService(device)
+        var iterator: io_iterator_t = 0
+        guard service != 0, IORegistryEntryCreateIterator(service, kIOServicePlane,
+              UInt32(kIORegistryIterateRecursively), &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        var sender: UInt64?
+        while true {
+            let child = IOIteratorNext(iterator)
+            if child == 0 { break }
+            defer { IOObjectRelease(child) }
+            guard IOObjectConformsTo(child, "IOHIDEventService") != 0 else { continue }
+            var id: UInt64 = 0
+            guard sender == nil, IORegistryEntryGetRegistryEntryID(child, &id) == KERN_SUCCESS,
+                  id != 0 else { return nil }
+            sender = id
+        }
+        return IOIteratorIsValid(iterator) != 0 ? sender : nil
+    }
     static var allowed: Bool {
         IOHIDCheckAccess(kIOHIDRequestTypeListenEvent) == kIOHIDAccessTypeGranted
     }

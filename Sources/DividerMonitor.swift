@@ -101,6 +101,7 @@ struct MouseDeparture {
 // after recognition. Only safety checks can cancel the acknowledged push.
 final class DividerMonitor {
     private let mouse = HubMouse()
+    private var pointerHold: PointerHold?
     private var gesture = DividerGesture()
     private var route: VideoRoute?
     private var edge: DividerEdge?
@@ -137,6 +138,7 @@ final class DividerMonitor {
             NSWorkspace.screensDidSleepNotification, NSWorkspace.sessionDidResignActiveNotification])
         mouse.changed = { [weak self] status in
             guard let self else { return }
+            self.releasePointer()
             self.finishDeparture()
             self.reset("The shared mouse connection changed.")
             self.receiverChanged()
@@ -158,11 +160,32 @@ final class DividerMonitor {
     deinit { stop() }
 
     func reset(_ reason: String = "The controls changed.") {
+        releasePointer()
+        clearGesture(reason)
+    }
+
+    private func clearGesture(_ reason: String) {
         if gesture.recognizedAt != nil { resetReason = reason }
         if let point = chargingAt, let edge { progress(edge, point, 0) }
         chargingAt = nil
         gesture.reset()
         departure = MouseDeparture()
+    }
+
+    // Start only for a live USB action, before presenting its recognition cue.
+    // An unavailable filter must never prevent the normal USB switch.
+    func prepareHandoff(freeze: Bool) -> Bool {
+        pointerHold = nil
+        guard freeze else { return true }
+        guard gesture.recognizedAt != nil, edge != nil, mouse.attached else { return false }
+        let hold = PointerHold()
+        guard hold.begin(sender: mouse.movementSender) else { return false }
+        pointerHold = hold
+        return true
+    }
+
+    func releasePointer() {
+        pointerHold?.stop()
     }
 
     private func invalidate(keepArrival: Bool = false) {
@@ -321,7 +344,10 @@ final class DividerMonitor {
     // Park the outgoing cursor only after a successful automatic command AND
     // receiver removal. This also clears the Dock before the return trip.
     func switchSent(on route: VideoRoute) {
-        guard self.route == route, edge != nil else { return }
+        guard self.route == route, edge != nil else { reset(); return }
+        // Sending and disconnecting are separate events. Keep the filter
+        // until removal (or its original deadline), even after the send.
+        clearGesture("The USB switch was sent.")
         departure.sent(at: ProcessInfo.processInfo.systemUptime)
         finishDeparture()
     }
@@ -330,6 +356,9 @@ final class DividerMonitor {
         guard departure.consume(detached: mouse.detached, at: ProcessInfo.processInfo.systemUptime),
               activeSession(), HubMouse.allowed else { return }
         departed()
+        // Another pointer may have taken over during the hold. Leave it
+        // alone, even if the trackpad happened to move it over the Dock.
+        if let pointerHold, pointerHold.passed > 0 { return }
         guard let edge, let screens, (try? MacScreens.read().geometry) == screens,
               let prefs = UserDefaults.standard.persistentDomain(forName: "com.apple.dock"),
               let point = CGEvent(source: nil)?.location,

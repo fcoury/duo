@@ -26,7 +26,7 @@ Shortcuts trigger on release. If macOS reports a registration conflict, use the 
 Open **Controls & setup…**. The window fits the monitor controls and Mac settings side by side. Under **Permissions on this Mac**, choose **Request…** for each feature you want. Enable Dell Duo in the System Settings pane that opens. Accept **Quit & Reopen** if prompted. Both rows stay visible even when the features are off. **Granted** means this copy of Duo has access. Click it to review the setting.
 
 - **Input Monitoring** lets Duo recognize pushes from the shared mouse.
-- **Accessibility** lets Duo restore windows and notify the Dock when it moves the pointer inward.
+- **Accessibility** lets Duo restore windows, briefly hold the shared mouse during handoffs and notify the Dock when the pointer moves inward.
 
 The **?** button shows the path of the running copy. If macOS shows an older build enabled but Duo still shows **Request…** after reopening, remove only Dell Duo’s row from that permission pane. Add `~/Applications/Dell Duo.app`, enable it and reopen that copy.
 
@@ -36,7 +36,11 @@ The **?** button shows the path of the running copy. If macOS shows an older bui
 2. **Try both directions.** In Equal split, move from inside the picture to the divider at any height. Keep moving right from the left picture or left from the right picture for half a second. **Pushes detected** should increase once. Move away and repeat. Test only previews the cues without switching USB or moving the pointer. Use the manual USB switch to test the other Mac.
 3. **Enable switching.** Eject drives attached to the monitor first. Enable **Live controls** and select **Switch USB** on both Macs. A push moves the whole hub and leaves both pictures unchanged. USB reconnection takes extra time. The receiving Mac keeps its previous pointer position. **Control–Option–Command–K** remains available. Turning off Live controls returns the gesture to Test only.
 
-The gesture currently supports the Logitech USB receiver `046d:c53a` under the Dell’s USB4206 hub. Duo listens to motion and mouse buttons from that receiver only. It does not record movement or read keystrokes. Trackpads and directly paired Bluetooth mice cannot trigger the switch. Choose **Off** to stop listening.
+The gesture currently supports the Logitech USB receiver `046d:c53a` under the Dell’s USB4206 hub. Only motion from that receiver can trigger the switch. Duo does not store pointer paths or read keystrokes. Choose **Off** to stop listening.
+
+**Freeze shared mouse during handoff** is an optional checkbox under **Switch USB** on each Mac. The pointer stays free while you push. At recognition Duo briefly filters movement from the shared mouse until the receiver disconnects, the switch is canceled or two seconds elapse. The trackpad, other mice, clicks and scrolling still work. The receiving Mac stays free to move immediately. Manual switches, Preview and Test only never freeze the mouse.
+
+The filter uses the event service ID of the mouse currently attached through the hub. Two private macOS functions identify the source of each mouse movement. If that information is missing or Accessibility is unavailable, the switch can proceed without a freeze.
 
 **Stop pushing at the cue.** In **Controls & setup… → Push at divider**, choose **Visual** (Off, Chevron or Portal) and **Sound** (Off, Tick or Portal) independently on each Mac. Use **Preview** to play the effects locally without switching USB. New installations start with Chevron and Tick. Duo preserves previously disabled cues.
 

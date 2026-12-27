@@ -2,6 +2,29 @@ import CoreGraphics
 import Foundation
 
 func dividerTests() {
+    // Only a positively identified movement from the current receiver
+    // may be filtered. Timeouts are checked even before timer delivery.
+    let receiver: UInt64 = 0x10003aab8
+    let trackpad: UInt64 = 0x10000102b
+    assert(PointerHoldWindow(sender: nil, now: 0) == nil)
+    assert(PointerHoldWindow(sender: 0, now: 0) == nil)
+    let freeze = PointerHoldWindow(sender: receiver, now: 20)!
+    for time in [20.0, 20.5, 21.999] {
+        assert(freeze.suppress(.mouseMoved, sender: receiver, now: time))
+        assert(!freeze.suppress(.mouseMoved, sender: trackpad, now: time))
+        assert(!freeze.suppress(.mouseMoved, sender: nil, now: time))
+        assert(!freeze.suppress(.mouseMoved, sender: 0, now: time))
+        for type in [CGEventType.leftMouseDown, .leftMouseUp, .rightMouseDown,
+                     .otherMouseDown, .leftMouseDragged, .scrollWheel, .keyDown] {
+            assert(!freeze.suppress(type, sender: receiver, now: time))
+        }
+    }
+    assert(!freeze.suppress(.mouseMoved, sender: receiver, now: 22))
+    assert(!freeze.suppress(.mouseMoved, sender: receiver, now: 30))
+    let reconnected = PointerHoldWindow(sender: receiver + 1, now: 31)!
+    assert(!reconnected.suppress(.mouseMoved, sender: receiver, now: 31))
+    assert(reconnected.suppress(.mouseMoved, sender: receiver + 1, now: 31))
+    print("PASS · receiver-only movement freeze, trackpad isolation, missing IDs, reconnect and timeout")
     let suite = "local.duo.feedback.tests.\(UUID().uuidString)"
     let prefs = UserDefaults(suiteName: suite)!
     defer { prefs.removePersistentDomain(forName: suite) }

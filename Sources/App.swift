@@ -20,7 +20,7 @@ enum DuoPermission: String, CaseIterable {
     var purpose: String {
         switch self {
         case .mouse: return "Detect pushes from the shared mouse."
-        case .accessibility: return "Restore windows and move the pointer off the Dock."
+        case .accessibility: return "Restore windows, freeze the shared mouse and clear the Dock."
         }
     }
 
@@ -150,6 +150,12 @@ final class Controls: ObservableObject {
             if practice == nil { cues.save(defaults) }
         }
     }
+    @Published var freezeMouse = UserDefaults.standard.bool(forKey: "freezeMouse") {
+        didSet {
+            if !freezeMouse { divider.releasePointer() }
+            if practice == nil { defaults.set(freezeMouse, forKey: "freezeMouse") }
+        }
+    }
     @Published var dividerMode: DividerMode = .off {
         didSet {
             guard practice == nil, oldValue != dividerMode else { return }
@@ -226,6 +232,9 @@ final class Controls: ObservableObject {
             guard divider.cancellationReason(time) == nil else { return }
             testPushes += 1
         case .live:
+            if !divider.prepareHandoff(freeze: freezeMouse) {
+                history.append("Mouse freeze unavailable. Continuing without it.")
+            }
             let request = DividerRequest(route: route) { [weak self] in
                 DispatchQueue.main.sync {
                     guard let self, self.live, self.dividerMode == .live else { return "Live switching is off." }
@@ -389,7 +398,7 @@ final class Controls: ObservableObject {
             }
             DispatchQueue.main.async { [entries = log] in
                 self.busy = false
-                if action != nil { self.divider.reset() }
+                if automatic == nil, action != nil { self.divider.reset() }
                 switch result {
                 case .success(let outcome):
                     self.state = outcome.state
@@ -408,6 +417,7 @@ final class Controls: ObservableObject {
                     self.failed = true
                     self.message = error.localizedDescription
                     if automatic != nil {
+                        self.divider.reset("The automatic USB switch failed.")
                         self.feedback.hide()
                         NSLog("Divider: %@", error.localizedDescription)
                     }
@@ -734,6 +744,11 @@ struct Panel: View {
                     Toggle("Highlight returning mouse", isOn: $c.cues.arrival)
                         .toggleStyle(.checkbox)
                         .help("Play the selected Portal effects on first movement after USB reconnects, including manual switches.")
+                }
+                if c.dividerMode == .live {
+                    Toggle("Freeze shared mouse during handoff", isOn: $c.freezeMouse)
+                        .toggleStyle(.checkbox)
+                        .help("Hold only the shared mouse from the cue until USB leaves, for up to two seconds. Requires Accessibility. The trackpad stays available.")
                 }
                 HStack {
                     Text(c.dividerStatus).font(.caption)

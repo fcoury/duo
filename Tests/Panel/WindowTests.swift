@@ -50,6 +50,12 @@ final class DisplayWatcher {
         let controls = desktop.controls
         assert(!controls.live && !controls.remember && !controls.disconnectWhenHidden)
         assert(controls.dividerMode == .off && controls.testPushes == 0)
+        let oldFreeze = UserDefaults.standard.object(forKey: "freezeMouse")
+        defer { UserDefaults.standard.set(oldFreeze, forKey: "freezeMouse") }
+        controls.freezeMouse = true
+        assert(Controls().freezeMouse)
+        controls.freezeMouse = false
+        assert(!Controls().freezeMouse)
         app.finishLaunching()
         desktop.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
 

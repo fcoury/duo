@@ -126,6 +126,31 @@ without scrollbars. The real controls on Thunderbolt fit in a
 Both Macs retained login, seven shortcuts, the split layout and
 **Switch USB**. No USB command was needed for the permission test.
 
+## Shared mouse freeze · 0.11.0 (build 18)
+
+On the right Mac, the Quartz movement sender matched the event service
+under the Logitech receiver’s mouse interface on two connections with
+different service IDs. A standalone 650 ms trial suppressed 360 events.
+The pointer stayed still during the measured hold and moved again after
+release. A separate check exercised immediate teardown and the two-second
+deadline with an unmatched sender.
+
+Both signed apps kept their grants and ran with **Freeze shared mouse
+during handoff** enabled. Three round trips produced these aggregate
+counts from the temporary `--report-freeze` launch option.
+
+| Round trip | Right to left, held | Left to right, held | Other movements passed on left |
+| --- | ---: | ---: | ---: |
+| 1 | 319 | 619 | 0 |
+| 2 | 447 | 236 | 0 |
+| 3 | 244 | 464 | 31 |
+
+Felipe confirmed normal movement on the left trackpad during the hold.
+The counter distinguishes the receiver from all other sources. It does
+not attribute individual passed events to a specific trackpad. The
+right Mac was in clamshell mode, so its trackpad was not tested.
+Both video inputs remained in equal split. USB ended on the right.
+
 ## Repeat the hardware test
 
 1. Allow Input Monitoring for the signed app on each Mac. Restart with
