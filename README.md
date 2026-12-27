@@ -87,19 +87,16 @@ Duo runs the initial event after startup or enabling scripts, then only on chang
 
 Duo executes nonhidden executable files in filename order from the event directory, as your user, without loading a shell profile. Each gets ten seconds. Failures appear in the sheet and diagnostics and do not prevent later scripts from running. Use absolute paths. `DUO_EVENT` is the directory name, `DUO_INPUT` is this Mac’s input name and `DUO_LAYOUT` is the current picture label. Unavailable details are empty.
 
-### Rex font example
+### Example hook
 
-Enable **Rex → Settings → General → Remote Control** to let Rex clients perform actions in the app. The [example script](Tools/hooks/rex-font.sh) uses the Mac’s local hostname as its Rex client label. Verify this with `rex --autostart=false client list`. Install the same script in both folders before enabling events.
+To log when this Mac starts using the Dell, save the following as `~/.config/duo/hooks/dell-active/log.sh`.
 
 ```sh
-for event in dell-active dell-inactive; do
-    dir="$HOME/.config/duo/hooks/$event"
-    mkdir -p "$dir"
-    install -m 700 Tools/hooks/rex-font.sh "$dir/rex-font.sh"
-done
+#!/bin/sh
+printf '%s · %s · %s · %s\n' "$(date)" "$DUO_EVENT" "$DUO_INPUT" "$DUO_LAYOUT" >> "$HOME/Library/Logs/duo-events.log"
 ```
 
-The script sets 21.5 pt when active and 16.5 pt when inactive. When Rex is closed it writes the starting font size without launching Rex.
+Run `chmod +x ~/.config/duo/hooks/dell-active/log.sh`, then click **Run** next to **Dell active** and check `~/Library/Logs/duo-events.log`. To track both events, install the same executable in `dell-inactive/` too.
 
 ## Dismissing the controls
 
